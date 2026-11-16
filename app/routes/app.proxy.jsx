@@ -1,4 +1,6 @@
 import { PrismaClient } from "@prisma/client";
+import { createRewardCode, orderBelongsToShop } from "../utils/reward.server";
+import { parseReward, rewardIsLive } from "../utils/reward";
 
 const prisma = new PrismaClient();
 
@@ -37,10 +39,11 @@ export async function loader({ request }) {
   const url = new URL(request.url);
   const shop = url.searchParams.get("shop"); // REQUIRED for multi-tenancy
   const shopDomain = url.searchParams.get("shopDomain");
-  const email = url.searchParams.get("email");
+  const email = (url.searchParams.get("email") || "").trim() || "Guest"; // buyer email is not always available
   const surveyTitle = url.searchParams.get("surveyTitle");
   const orderId = url.searchParams.get("orderId");
   const answersString = url.searchParams.get("answers");
+  const complete = url.searchParams.get("complete") === "1"; // last submit of the survey
 
   // Validate shop parameter (CRITICAL for multi-tenancy)
   if (!shop) {
@@ -132,8 +135,9 @@ export async function loader({ request }) {
       }
 
       // Update or create the record with shop association
+      let record;
       if (existingRecord) {
-        await prisma.apiProxyData.update({
+        record = await prisma.apiProxyData.update({
           where: { id: existingRecord.id },
           data: {
             email: email,
@@ -144,7 +148,7 @@ export async function loader({ request }) {
         });
         console.log("✅ Updated existing record for orderId:", orderId, "shop:", shop);
       } else {
-        await prisma.apiProxyData.create({
+        record = await prisma.apiProxyData.create({
           data: {
             shop: shop, // CRITICAL: Associate with shop for multi-tenancy
             shopDomain: shopDomain,
@@ -157,10 +161,18 @@ export async function loader({ request }) {
         console.log("✅ Created new record for orderId:", orderId, "shop:", shop);
       }
 
+      // Survey finished: hand out the reward code (one per order, only for this shop's real orders)
+      let discountCode = record?.discountCode ?? null;
+      if (complete && !discountCode && validAnswers.length > 0 && rewardIsLive(parseReward(survey.reward)) && (await orderBelongsToShop(shop, orderId))) {
+        discountCode = await createRewardCode({ shop, survey });
+        if (discountCode) await prisma.apiProxyData.update({ where: { id: record.id }, data: { discountCode } });
+      }
+
       return new Response(
         JSON.stringify({
           message: "Success",
           shop: shop,
+          discountCode,
           receivedData: { 
             shop,
             shopDomain, 
@@ -238,7 +250,8 @@ export async function action({ request }) {
 
   try {
     const data = await request.json();
-    const { shop, shopDomain, email, surveyTitle, orderId, answers } = data;
+    const { shop, shopDomain, surveyTitle, orderId, answers } = data;
+    const email = String(data.email ?? "").trim() || "Guest"; // buyer email is not always available
 
     console.log("Received POST data:", data);
 

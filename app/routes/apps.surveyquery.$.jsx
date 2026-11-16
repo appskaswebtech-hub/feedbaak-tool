@@ -2,6 +2,8 @@ import { json } from "@remix-run/node";
 import { PrismaClient } from "@prisma/client";
 import { authenticate } from "../shopify.server";
 import { findMatchingSurvey, publicSurvey } from "../utils/surveyMatch.server";
+import { createRewardCode } from "../utils/reward.server";
+import { parseReward, rewardIsLive } from "../utils/reward";
 
 // Storefront survey widget API, reached through the Shopify app proxy:
 //   GET  /apps/surveyquery/survey   -> the survey to show on this page
@@ -57,7 +59,7 @@ export const action = async ({ request, params }) => {
 
   const survey = await prisma.survey.findFirst({
     where: { id: surveyId, shop, placement: { in: ["storefront", "both"] } },
-    select: { id: true, title: true },
+    select: { id: true, title: true, reward: true },
   });
   if (!survey) return json({ error: "Survey not found" }, { status: 404 });
 
@@ -67,20 +69,37 @@ export const action = async ({ request, params }) => {
     answer: String(a.answer ?? "").slice(0, 2000),
   }));
 
-  const key = `sf-${visitorId}-${survey.id}`;
+  // Shopify adds (and signs) logged_in_customer_id on app proxy requests from logged-in customers.
+  // With a reward on, a logged-in customer gets one response (and one code) per survey across browsers.
+  // Without a reward, responses stay keyed per browser exactly as before.
+  const customerId = (url.searchParams.get("logged_in_customer_id") || "").replace(/\D/g, "");
+  const hasReward = rewardIsLive(parseReward(survey.reward));
+  const key = hasReward && customerId ? `sf-c${customerId}-${survey.id}` : `sf-${visitorId}-${survey.id}`;
   const email = String(body.email ?? "").trim().slice(0, 200) || "Visitor";
   const pageUrl = String(body.pageUrl ?? "").slice(0, 500) || null;
 
   const existing = await prisma.apiProxyData.findFirst({ where: { shop, orderId: key } });
+  let record;
   if (existing) {
-    await prisma.apiProxyData.update({
+    record = await prisma.apiProxyData.update({
       where: { id: existing.id },
       data: { email, surveyTitle: survey.title, answers: JSON.stringify(cleanAnswers), pageUrl },
     });
   } else {
-    await prisma.apiProxyData.create({
+    record = await prisma.apiProxyData.create({
       data: { shop, shopDomain: shop, email, surveyTitle: survey.title, orderId: key, answers: JSON.stringify(cleanAnswers), source: "storefront", pageUrl },
     });
+  }
+
+  // Survey finished: reward code, locked to the logged-in customer (guests can't claim, or one visitor could farm codes)
+  if (body.complete === true && hasReward) {
+    if (!customerId) return json({ ok: true, rewardNeedsLogin: true });
+    let discountCode = record.discountCode ?? null;
+    if (!discountCode) {
+      discountCode = await createRewardCode({ shop, survey, customerId });
+      if (discountCode) await prisma.apiProxyData.update({ where: { id: record.id }, data: { discountCode } });
+    }
+    return json({ ok: true, discountCode });
   }
   return json({ ok: true });
 };

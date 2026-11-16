@@ -1,6 +1,6 @@
 import '@shopify/ui-extensions/preact';
 import { render } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 
 // The live app. For local testing, paste your dev tunnel URL into this block's "App URL" setting
 // in the checkout editor instead of editing code.
@@ -20,7 +20,18 @@ const TXT = {
   ratingHigh: '5 = Excellent',
   npsLow: '0 = Not likely',
   npsHigh: '10 = Very likely',
+  rewardTeaser: 'Finish this survey and get {amount} off your next order',
+  rewardTitle: 'Your reward: {amount} off',
+  rewardText: 'Use this code on your next order:',
+  rewardExpiry: 'Valid for one order.',
 };
+
+/** "10%" or the fixed amount in the buyer's currency */
+function rewardAmount(reward) {
+  if (!reward) return '';
+  if (reward.type === 'percentage') return `${reward.value}%`;
+  try { return shopify.i18n.formatCurrency(reward.value); } catch (_) { return String(reward.value); }
+}
 
 export default async () => {
   render(<ProductReview />, document.body);
@@ -60,12 +71,21 @@ function ProductReview() {
   const [textInput, setTextInput] = useState('');
   const [done, setDone] = useState(false);
   const [alreadyReviewed, setAlreadyReviewed] = useState(false);
+  const [reward, setReward] = useState(null); // { code, type, value } once the survey is finished
+  const saveQueue = useRef(Promise.resolve()); // saves run one after another, so the server never sees two at once
 
   // Skip the form if this buyer already answered for this order
   useEffect(() => {
     let active = true;
     Promise.resolve(shopify.storage?.read?.('product-reviewed'))
       .then((value) => { if (active && value && String(value) === orderId) setAlreadyReviewed(true); })
+      .catch(() => {});
+    // Keep showing an earned code if the buyer reloads the page
+    Promise.resolve(shopify.storage?.read?.('survey-reward'))
+      .then((value) => {
+        const saved = typeof value === 'string' ? JSON.parse(value) : value;
+        if (active && saved && String(saved.orderId) === orderId && saved.code) setReward(saved);
+      })
       .catch(() => {});
     return () => { active = false; };
   }, [orderId]);
@@ -81,7 +101,8 @@ function ProductReview() {
           .join(',');
         const params = new URLSearchParams({
           shop,
-          country: String(shopify.localization?.country?.value?.isoCode ?? ''),
+          // Shipping country is the order's real destination; storefront country is the fallback
+          country: String(shopify.shippingAddress?.value?.countryCode || shopify.localization?.country?.value?.isoCode || ''),
           total: String(shopify.cost?.totalAmount?.value?.amount ?? '0'),
           productIds,
         });
@@ -98,7 +119,14 @@ function ProductReview() {
     return () => { active = false; };
   }, [shop]);
 
-  async function send(updatedAnswers) {
+  function send(updatedAnswers, complete = false) {
+    const run = () => sendNow(updatedAnswers, complete);
+    const next = saveQueue.current.then(run, run);
+    saveQueue.current = next.catch(() => {});
+    return next;
+  }
+
+  async function sendNow(updatedAnswers, complete) {
     const params = new URLSearchParams({
       shop,
       shopDomain: shop,
@@ -107,6 +135,7 @@ function ProductReview() {
       orderId,
       answers: JSON.stringify(updatedAnswers.filter(Boolean)),
     });
+    if (complete) params.set('complete', '1');
     const res = await fetch(`${API_BASE_URL}/app/proxy?${params}`, { method: 'GET' });
     if (!res.ok) throw new Error('Failed to submit review');
     return res.json();
@@ -117,9 +146,15 @@ function ProductReview() {
   }
 
   async function finish(updatedAnswers) {
+    if (!updatedAnswers.some(Boolean)) return; // nothing answered yet: don't save an empty response
     setLoading(true);
     try {
-      await send(updatedAnswers);
+      const result = await send(updatedAnswers, true);
+      if (result?.discountCode && survey?.reward) {
+        const earned = { orderId, code: result.discountCode, type: survey.reward.type, value: survey.reward.value };
+        setReward(earned);
+        try { await shopify.storage?.write?.('survey-reward', JSON.stringify(earned)); } catch (_) { /* optional */ }
+      }
       try { await shopify.storage?.write?.('product-reviewed', orderId); } catch (_) { /* optional */ }
       setDone(true);
     } catch (error) {
@@ -129,14 +164,28 @@ function ProductReview() {
     }
   }
 
-  if (alreadyReviewed) return null;
+  const rewardBox = reward ? (
+    <s-box border="base" padding="base" borderRadius="base" background="subdued">
+      <s-stack direction="block" gap="small">
+        <s-heading>{TXT.rewardTitle.replace('{amount}', rewardAmount(reward))}</s-heading>
+        <s-text>{TXT.rewardText}</s-text>
+        <s-text type="strong">{reward.code}</s-text>
+        <s-text color="subdued">{TXT.rewardExpiry}</s-text>
+      </s-stack>
+    </s-box>
+  ) : null;
+
+  if (alreadyReviewed && !done) return rewardBox;
 
   if (done) {
     return (
       <s-box border="base" padding="base" borderRadius="base">
-        <s-stack direction="block" gap="small">
-          <s-heading>{TXT.thanksTitle}</s-heading>
-          <s-text>{TXT.thanksText}</s-text>
+        <s-stack direction="block" gap="base">
+          <s-stack direction="block" gap="small">
+            <s-heading>{TXT.thanksTitle}</s-heading>
+            <s-text>{TXT.thanksText}</s-text>
+          </s-stack>
+          {rewardBox}
         </s-stack>
       </s-box>
     );
@@ -252,6 +301,9 @@ function ProductReview() {
   return (
     <s-box border="base" padding="base" borderRadius="base">
       <s-stack direction="block" gap="base">
+        {survey.reward && currentIndex === 0 && (
+          <s-text type="strong">{TXT.rewardTeaser.replace('{amount}', rewardAmount(survey.reward))}</s-text>
+        )}
         <s-text color="subdued">{TXT.question.replace('{n}', currentIndex + 1).replace('{total}', questions.length)}</s-text>
         <s-heading>{question.text}</s-heading>
 

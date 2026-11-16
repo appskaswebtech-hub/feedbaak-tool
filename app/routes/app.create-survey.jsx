@@ -30,6 +30,7 @@ import { getT, LANG_KEY_TO_ISO } from "../utils/translations";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { SURVEY_TEMPLATES } from "../utils/surveyTemplates";
 import { TARGET_TYPES } from "../utils/surveyStatus";
+import { parseReward, sanitizeReward } from "../utils/reward";
 
 const prisma = new PrismaClient();
 
@@ -150,9 +151,14 @@ const toDateInput = (v) => {
 const getLang = (survey) =>
   survey.language ?? (survey.isFrenchVersion ? "french" : "default");
 
+// Optional scope for survey rewards: true when this shop has allowed the app to create discount codes
+async function canCreateDiscounts(scopes) {
+  try { return (await scopes.query()).granted.includes("write_discounts"); } catch (_) { return false; }
+}
+
 // ─── LOADER ───────────────────────────────────────────────────
 export const loader = async ({ request }) => {
-  const { session } = await authenticate.admin(request);
+  const { session, scopes } = await authenticate.admin(request);
   const shop = session.shop;
 
   const url    = new URL(request.url);
@@ -179,12 +185,13 @@ export const loader = async ({ request }) => {
     surveys, hasReachedLimit, usedLanguages, shop, planName,
     questionLimit: rawLimit === Infinity ? null : rawLimit,
     maxSurveys: MAX_SURVEYS, editSurvey,
+    discountsAllowed: await canCreateDiscounts(scopes),
   });
 };
 
 // ─── ACTION ───────────────────────────────────────────────────
 export const action = async ({ request }) => {
-  const { session } = await authenticate.admin(request);
+  const { session, scopes } = await authenticate.admin(request);
   const shop = session.shop;
 
   const formData    = await request.formData();
@@ -209,7 +216,9 @@ export const action = async ({ request }) => {
   const pageList    = (Array.isArray(pagesRaw) ? pagesRaw : []).filter((p) => validPages.includes(p));
   const pageTargets = JSON.stringify(pageList.length > 0 ? pageList : ["all"]);
   const design      = JSON.stringify(sanitizeDesign(parseJsonSafe(formData.get("design"), {})));
-  const surveyExtras = { isActive, startsAt, endsAt, targetType, targetValue, placement, pageTargets, design };
+  const rewardData  = sanitizeReward(parseJsonSafe(formData.get("reward"), {}));
+  const reward      = JSON.stringify(rewardData);
+  const surveyExtras = { isActive, startsAt, endsAt, targetType, targetValue, placement, pageTargets, design, reward };
 
   const isFrenchVersion = language === "french";
   const condLabels = CONDITIONAL_LABELS[language] ?? CONDITIONAL_LABELS.default;
@@ -243,6 +252,12 @@ export const action = async ({ request }) => {
 
   if (startsAt && endsAt && endsAt < startsAt)
     return json({ error: "The end date must be after the start date." }, { status: 400 });
+
+  if (rewardData.enabled && !(rewardData.value > 0))
+    return json({ error: "Enter a reward amount greater than 0, or turn the reward off." }, { status: 400 });
+  // Never promise customers a reward the app can't create
+  if (rewardData.enabled && !(await canCreateDiscounts(scopes)))
+    return json({ error: "Allow the app to create discount codes (in the Reward section), or turn the reward off." }, { status: 400 });
 
   try {
     if (!surveyId) {
@@ -305,7 +320,7 @@ export const action = async ({ request }) => {
 export default function CreateSurvey() {
   const {
     surveys, hasReachedLimit, usedLanguages,
-    shop, planName, questionLimit, maxSurveys, editSurvey,
+    shop, planName, questionLimit, maxSurveys, editSurvey, discountsAllowed: discountsAllowedAtLoad,
   } = useLoaderData();
   const actionData = useActionData();
   const navigate   = useNavigate();
@@ -371,6 +386,21 @@ export default function CreateSurvey() {
   const [pageTargets, setPageTargets]     = useState(parseJsonSafe(editSurvey?.pageTargets, ["all"]));
   const [design, setDesign]               = useState(sanitizeDesign(parseJsonSafe(editSurvey?.design, DEFAULT_DESIGN)));
   const updateDesign = (patch) => setDesign((prev) => ({ ...prev, ...patch }));
+  const [reward, setReward] = useState(() => {
+    const r = parseReward(editSurvey?.reward);
+    return { ...r, value: String(r.value), days: String(r.days) }; // text fields hold strings
+  });
+  const updateReward = (patch) => setReward((prev) => ({ ...prev, ...patch }));
+  const [discountsAllowed, setDiscountsAllowed] = useState(discountsAllowedAtLoad);
+  const [scopeRequesting, setScopeRequesting]   = useState(false);
+  const allowDiscounts = async () => {
+    setScopeRequesting(true);
+    try {
+      const response = await shopifyBridge.scopes.request(["write_discounts"]);
+      if (response?.result === "granted-all") setDiscountsAllowed(true);
+    } catch (e) { console.error("Scope request failed:", e); }
+    finally { setScopeRequesting(false); }
+  };
   const showsOnStorefront = placement === "storefront" || placement === "both";
   const togglePage = (value) => setPageTargets((prev) => {
     if (value === "all") return ["all"];
@@ -541,6 +571,12 @@ export default function CreateSurvey() {
       return err("Enter a minimum order amount greater than 0.");
     if (startsAt && endsAt && endsAt < startsAt)
       return err("The end date must be after the start date.");
+    if (reward.enabled && !(Number(reward.value) > 0))
+      return err("Enter a reward amount greater than 0, or turn the reward off.");
+    if (reward.enabled && !discountsAllowed)
+      return err("Click \"Allow discount codes\" in the Reward section first, or turn the reward off.");
+    if (reward.enabled && reward.type === "percentage" && Number(reward.value) > 100)
+      return err("A percentage reward can be at most 100%.");
     return true;
   };
 
@@ -1082,6 +1118,60 @@ header.sv-header img {
                   </Card>
                 )}
 
+                {/* ── Reward ── */}
+                <Card padding="400">
+                  <BlockStack gap="300">
+                    <Text variant="headingMd" fontWeight="bold">Reward</Text>
+                    <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: "pointer" }}>
+                      <input type="checkbox" checked={reward.enabled} onChange={(e) => updateReward({ enabled: e.target.checked })} disabled={isSubmitting} />
+                      <Text variant="bodyMd">Give a discount code when a customer finishes the survey</Text>
+                    </label>
+                    {reward.enabled && !discountsAllowed && (
+                      <Banner tone="warning">
+                        <BlockStack gap="200">
+                          <Text variant="bodySm">The app needs your permission to create discount codes. Nothing else changes.</Text>
+                          <div><Button onClick={allowDiscounts} loading={scopeRequesting} disabled={isSubmitting}>Allow discount codes</Button></div>
+                        </BlockStack>
+                      </Banner>
+                    )}
+                    {reward.enabled && (
+                      <>
+                        <InlineGrid columns={{ xs: 1, md: 2 }} gap="300">
+                          <Select
+                            label="Discount type"
+                            options={[{ label: "Percentage off", value: "percentage" }, { label: "Fixed amount off", value: "fixed" }]}
+                            value={reward.type}
+                            onChange={(v) => updateReward({ type: v })}
+                            disabled={isSubmitting}
+                          />
+                          <TextField
+                            label={reward.type === "percentage" ? "Percentage" : "Amount (store currency)"}
+                            type="number" min={0} max={reward.type === "percentage" ? 100 : undefined}
+                            suffix={reward.type === "percentage" ? "%" : undefined}
+                            value={reward.value} onChange={(v) => updateReward({ value: v })}
+                            autoComplete="off" disabled={isSubmitting}
+                          />
+                          <TextField
+                            label="Code is valid for (days)" type="number" min={1} max={365}
+                            value={reward.days} onChange={(v) => updateReward({ days: v })}
+                            autoComplete="off" disabled={isSubmitting}
+                          />
+                          <TextField
+                            label="Code prefix" value={reward.prefix}
+                            onChange={(v) => updateReward({ prefix: v.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12) })}
+                            helpText={`Codes look like ${reward.prefix ? `${reward.prefix}-` : ""}7KQ2M9XA`}
+                            autoComplete="off" disabled={isSubmitting}
+                          />
+                        </InlineGrid>
+                        <Text variant="bodySm" tone="subdued">
+                          Each code works for one order, on the whole cart. On the thank-you page every order gets one code.
+                          On the storefront only logged-in customers get a code, and it works only for their account.
+                        </Text>
+                      </>
+                    )}
+                  </BlockStack>
+                </Card>
+
                 {/* ── Visibility & schedule ── */}
                 <div className="sv-step" data-step="5"><Card padding="400">
                   <BlockStack gap="300">
@@ -1148,6 +1238,7 @@ header.sv-header img {
                 <input type="hidden" name="placement"       value={placement} />
                 <input type="hidden" name="pageTargets"     value={JSON.stringify(pageTargets)} />
                 <input type="hidden" name="design"          value={JSON.stringify(design)} />
+                <input type="hidden" name="reward"          value={JSON.stringify(reward)} />
 
                 <div className="sv-save"><Box paddingBlockStart="400">
                   <Button submit variant="primary" size="large" fullWidth tone="success" loading={isSubmitting} disabled={isSubmitting}>

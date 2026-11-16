@@ -48,6 +48,7 @@ model Survey {
   placement        String     @default("thankyou") // thankyou | storefront | both
   pageTargets      String?    @db.Text          // JSON array: home, product, collection, cart, page, all
   design           String?    @db.Text          // JSON: colors, radius, layout, position, trigger, frequency
+  reward           String?    @db.Text          // JSON: discount code given when the survey is finished
 
   createdAt        DateTime   @default(now())
   updatedAt        DateTime   @updatedAt
@@ -94,6 +95,7 @@ model ApiProxyData {
   orderId     String?
   source      String?  // null / "thankyou" or "storefront"
   pageUrl     String?
+  discountCode String? // reward code issued for this response
   createdAt   DateTime @default(now())
 
   @@index([shop])

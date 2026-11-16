@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { unauthenticated } from "../shopify.server";
 import { getSurveyStatus } from "./surveyStatus";
+import { parseReward, rewardIsLive } from "./reward";
 
 const prisma = new PrismaClient();
 
@@ -35,10 +36,13 @@ async function collectionIdsForProducts(shop, productIds) {
 
 /** Questions in the shape the checkout extension and storefront widget both use */
 export function publicSurvey(survey) {
+  const reward = parseReward(survey.reward);
   return {
     id: survey.id,
     title: survey.title,
     design: parseJson(survey.design) ?? {},
+    // Teaser only; the code itself is created on submit
+    reward: rewardIsLive(reward) ? { type: reward.type, value: reward.value } : null,
     questions: survey.questions.map((q) => ({
       id: q.id,
       text: q.text,
@@ -69,7 +73,9 @@ export async function findMatchingSurvey({ shop, placements, ctx }) {
   const live = surveys.filter((s) => getSurveyStatus(s, now) === "active" && s.questions.length > 0);
 
   const productIds = (ctx.productIds ?? []).map(numericId).filter(Boolean);
-  let collectionIds = ctx.collectionIds ? new Set(ctx.collectionIds.map(numericId)) : null; // fetched lazily
+  // Collections from the page (storefront) plus, fetched once on first need, the collections of the products
+  const collectionIds = new Set((ctx.collectionIds ?? []).map(numericId).filter(Boolean));
+  let productCollectionsLoaded = productIds.length === 0;
   const country = String(ctx.country ?? "").toUpperCase();
   const total = Number(ctx.total) || 0;
 
@@ -89,8 +95,9 @@ export async function findMatchingSurvey({ shop, placements, ctx }) {
         ok = Array.isArray(value) && value.some((p) => productIds.includes(numericId(p.id)));
         break;
       case "collection":
-        if (collectionIds === null || (collectionIds.size === 0 && productIds.length > 0)) {
-          collectionIds = new Set([...(collectionIds ?? []), ...(await collectionIdsForProducts(shop, productIds))]);
+        if (!productCollectionsLoaded) {
+          productCollectionsLoaded = true;
+          for (const cid of await collectionIdsForProducts(shop, productIds)) collectionIds.add(cid);
         }
         ok = Array.isArray(value) && value.some((c) => collectionIds.has(numericId(c.id)));
         break;
