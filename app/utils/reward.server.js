@@ -39,7 +39,14 @@ export async function createRewardCode({ shop, survey, customerId = null }) {
   const reward = parseReward(survey.reward);
   if (!rewardIsLive(reward)) return null;
 
-  const { admin } = await unauthenticated.admin(shop);
+  let admin;
+  try {
+    ({ admin } = await unauthenticated.admin(shop));
+  } catch (error) {
+    // No usable offline session (e.g. token refresh failed): skip the reward, never fail the submit
+    console.error("[reward] no admin session:", error?.message ?? error);
+    return null;
+  }
   const now = new Date();
   const endsAt = new Date(now.getTime() + reward.days * 24 * 60 * 60 * 1000);
   const value = reward.type === "percentage"

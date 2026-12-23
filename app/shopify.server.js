@@ -18,7 +18,10 @@ const shopify = shopifyApp({
   distribution: AppDistribution.AppStore,
   future: {
     unstable_newEmbeddedAuthStrategy: true,
-    removeRest: true,
+    // Shopify requires expiring offline access tokens (public apps without them are delisted from
+    // Jan 1, 2027). New tokens expire and are refreshed automatically with the stored refresh token.
+    // Existing non-expiring sessions keep working; scripts/migrate-offline-tokens.mjs upgrades them.
+    expiringOfflineAccessTokens: true,
   },
   ...(process.env.SHOP_CUSTOM_DOMAIN
     ? { customShopDomains: [process.env.SHOP_CUSTOM_DOMAIN] }

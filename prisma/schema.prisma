@@ -23,6 +23,9 @@ model Session {
   locale        String?
   collaborator  Boolean?  @default(false)
   emailVerified Boolean?  @default(false)
+  // Expiring offline access tokens (Shopify requirement). Nullable: existing sessions keep working.
+  refreshToken        String?   @db.Text
+  refreshTokenExpires DateTime?
 }
 
 model Survey {
