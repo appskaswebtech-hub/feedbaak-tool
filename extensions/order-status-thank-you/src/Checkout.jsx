@@ -24,6 +24,12 @@ const TXT = {
   rewardTitle: 'Your reward: {amount} off',
   rewardText: 'Use this code on your next order:',
   rewardExpiry: 'Valid for one order.',
+  // Shown only inside the checkout editor (never to buyers), so merchants can see why the block is empty
+  editorTitle: 'Post-purchase survey',
+  editorHint: 'Only you see this message in the checkout editor. Buyers see nothing until a survey is available.',
+  editorNetwork: 'Could not reach the app server at {url}. Make sure network access is enabled for the app and the App URL setting is correct.',
+  editorNoSurvey: 'No active survey matches this order. Create or activate a Thank you page survey in the app.',
+  editorServer: 'The app server at {url} returned an error (status {status}).',
 };
 
 /** "10%" or the fixed amount in the buyer's currency */
@@ -64,6 +70,8 @@ function ProductReview() {
 
   const [survey, setSurvey] = useState(null);
   const [loadError, setLoadError] = useState(false);
+  const [loadErrorText, setLoadErrorText] = useState(''); // why nothing is shown (editor only)
+  const inEditor = Boolean(shopify.extension?.editor);
   const [loading, setLoading] = useState(false);
   const [answers, setAnswers] = useState([]);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -106,11 +114,25 @@ function ProductReview() {
           total: String(shopify.cost?.totalAmount?.value?.amount ?? '0'),
           productIds,
         });
-        const res = await fetch(`${API_BASE_URL}/app/active-survey?${params}`);
-        const data = await res.json();
+        let res;
+        try {
+          res = await fetch(`${API_BASE_URL}/app/active-survey?${params}`);
+        } catch (networkError) {
+          // Blocked or unreachable: network access not enabled, wrong/expired tunnel URL, server down
+          console.warn(`[survey] Could not reach ${API_BASE_URL}:`, networkError);
+          if (active) { setLoadErrorText(TXT.editorNetwork.replace('{url}', API_BASE_URL)); setLoadError(true); }
+          return;
+        }
+        const data = await res.json().catch(() => null); // a non-JSON reply (HTML error page) is treated as an error
         if (!active) return;
-        if (res.ok && data.survey) setSurvey(data.survey);
-        else setLoadError(true); // no survey for this order: show nothing
+        if (res.ok && data?.survey) { setSurvey(data.survey); return; }
+        // No survey for this order (or a server error): show nothing to buyers
+        const reason = res.status === 404
+          ? TXT.editorNoSurvey
+          : TXT.editorServer.replace('{url}', API_BASE_URL).replace('{status}', String(res.status));
+        console.warn('[survey]', reason, data?.error ?? '');
+        setLoadErrorText(reason);
+        setLoadError(true);
       } catch (error) {
         console.error('Failed to fetch survey:', error);
         if (active) setLoadError(true);
@@ -191,7 +213,18 @@ function ProductReview() {
     );
   }
 
-  if (loadError) return null;
+  if (loadError) {
+    if (!inEditor) return null;
+    return (
+      <s-box border="base" padding="base" borderRadius="base" background="subdued">
+        <s-stack direction="block" gap="small">
+          <s-text type="strong">{TXT.editorTitle}</s-text>
+          <s-text>{loadErrorText || TXT.editorNoSurvey}</s-text>
+          <s-text color="subdued">{TXT.editorHint}</s-text>
+        </s-stack>
+      </s-box>
+    );
+  }
 
   if (!survey) {
     return (
