@@ -1,29 +1,10 @@
 // app/routes/app.create-survey.jsx
 
 import { json, redirect } from "@remix-run/node";
-import { useLoaderData, Form, useActionData, useNavigate, useNavigation, useSearchParams } from "@remix-run/react";
+import { useLoaderData, useActionData, useNavigate, useNavigation, useSubmit, useSearchParams } from "@remix-run/react";
 import { PrismaClient } from "@prisma/client";
-import { useState, useCallback } from "react";
-import {
-  Page,
-  Card,
-  FormLayout,
-  TextField,
-  Button,
-  BlockStack,
-  Text,
-  Box,
-  InlineStack,
-  InlineGrid,
-  Modal,
-  Banner,
-  Badge,
-  Tooltip,
-  Divider,
-  
-  Spinner,
-  Select,
-} from "@shopify/polaris";
+import { useState, useEffect, useRef } from "react";
+import { bool, Modal, TextField, TextArea, NumberField, Select, Checkbox, Switch, DateField, ColorField } from "../components/polaris";
 import { authenticate } from "../shopify.server";
 import { getShopPlanFromDB } from "../utils/planUtils";
 import { getT, LANG_KEY_TO_ISO } from "../utils/translations";
@@ -44,24 +25,12 @@ const LANGUAGES = {
   german:  { label: "German",            flag: "", badge: "info",    isoCode: "de" },
 };
 
-const LANGUAGE_DROPDOWN_OPTIONS = Object.entries(LANGUAGES).map(([value, { flag, label }]) => ({
-  label: `${label}`,
-  value,
-}));
-
 const CONDITIONAL_LABELS = {
   default: { yes: "Yes", no: "No"   },
   french:  { yes: "Oui", no: "Non"  },
   spanish: { yes: "Sí",  no: "No"   },
   italian: { yes: "Sì",  no: "No"   },
   german:  { yes: "Ja",  no: "Nein" },
-};
-
-const QUESTION_TYPES = {
-  single:      { label: "Single Choice", emoji: "", badge: "attention" },
-  multiChoice: { label: "Multi Choice",  emoji: "",  badge: "success"   },
-  conditional: { label: "Conditional",   emoji: "", badge: "warning"   },
-  textBox:     { label: "Text Box",      emoji: "", badge: "info"      },
 };
 
 const MAX_SURVEYS = 10;
@@ -302,48 +271,38 @@ export const action = async ({ request }) => {
 };
 
 // ─── COMPONENT ────────────────────────────────────────────────
+
+// One Polaris icon per template (by position, like the old artwork)
+const TEMPLATE_ICONS = ["chat", "star", "delivery", "gauge"];
+
+const KIND_BADGES = {
+  single:      { label: "Single choice",   tone: "info" },
+  multi:       { label: "Multiple choice", tone: "success" },
+  conditional: { label: "Yes / No",        tone: "warning" },
+  text:        { label: "Text box",        tone: "neutral" },
+  rating:      { label: "Star rating 1-5", tone: "info" },
+  nps:         { label: "NPS 0-10",        tone: "info" },
+};
+
+const AI_TYPE_LABELS = { single: "Single choice", multiChoice: "Multiple choice", conditional: "Yes / No", textBox: "Text box" };
+
 export default function CreateSurvey() {
   const {
-    surveys, hasReachedLimit, usedLanguages,
-    shop, planName, questionLimit, maxSurveys, editSurvey,
+    usedLanguages,
+    shop, planName, questionLimit, editSurvey,
   } = useLoaderData();
   const actionData = useActionData();
   const navigate   = useNavigate();
   const navigation = useNavigation();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const submit     = useSubmit();
 
   const isEditing = !!editSurvey;
 
-  // ── Read UI language from URL param ────────────────────────
   const uiLanguage = "default";
-  const uiLangIso  = LANG_KEY_TO_ISO[uiLanguage] ?? "en";
-  const t          = getT(uiLangIso);
-
-  const withLang = useCallback(
-    (path) => {
-      const sep = path.includes("?") ? "&" : "?";
-      return uiLanguage === "default" ? path : `${path}${sep}lang=${uiLanguage}`;
-    },
-    [uiLanguage],
-  );
-
-  const handleUiLanguageChange = useCallback(
-    (value) => {
-      setSearchParams((prev) => {
-        if (value === "default") prev.delete("lang");
-        else prev.set("lang", value);
-        return prev;
-      });
-    },
-    [setSearchParams],
-  );
+  const t          = getT(LANG_KEY_TO_ISO[uiLanguage] ?? "en");
 
   // ── Survey language (for the survey content itself) ────────
-  const requestedSurveyLang = searchParams.get("surveyLang");
-  const initialSurveyLang = isEditing ? getLang(editSurvey) : (() => {
-    return "default";
-  })();
-
+  const initialSurveyLang = isEditing ? getLang(editSurvey) : "default";
   const [surveyLanguage, setSurveyLanguage] = useState(initialSurveyLang);
   const condLabels = CONDITIONAL_LABELS[surveyLanguage] ?? CONDITIONAL_LABELS.default;
 
@@ -367,7 +326,7 @@ export default function CreateSurvey() {
   const [isActive, setIsActive]           = useState(editSurvey ? editSurvey.isActive !== false : true);
   const [startsAt, setStartsAt]           = useState(toDateInput(editSurvey?.startsAt));
   const [endsAt, setEndsAt]               = useState(toDateInput(editSurvey?.endsAt));
-  const [placement, setPlacement]       = useState(editSurvey?.placement || "thankyou");
+  const [placement, setPlacement]         = useState(editSurvey?.placement || "thankyou");
   const [pageTargets, setPageTargets]     = useState(parseJsonSafe(editSurvey?.pageTargets, ["all"]));
   const [design, setDesign]               = useState(sanitizeDesign(parseJsonSafe(editSurvey?.design, DEFAULT_DESIGN)));
   const updateDesign = (patch) => setDesign((prev) => ({ ...prev, ...patch }));
@@ -389,8 +348,7 @@ export default function CreateSurvey() {
     : targetType === "min_total" ? JSON.stringify({ amount: Number(minTotal) || 0 })
     : "";
 
-  const [validationError, setValidationError]         = useState("");
-  const [showValidationModal, setShowValidationModal] = useState(false);
+  const [validationError, setValidationError] = useState("");
 
   // AI states
   const [aiSuggestModalOpen, setAiSuggestModalOpen] = useState(false);
@@ -399,19 +357,17 @@ export default function CreateSurvey() {
   const [aiError, setAiError]                       = useState("");
   const [selectedSuggestions, setSelectedSuggestions] = useState([]);
   const [aiStoreName, setAiStoreName]               = useState("");
-  const [aiPlanName, setAiPlanName]                 = useState("free");
   const [aiLanguageLabel, setAiLanguageLabel]       = useState("English");
-  const [aiLanguageFlag, setAiLanguageFlag]         = useState("");
 
   const isSubmitting     = navigation.state === "submitting" || navigation.state === "loading";
   const limitLabel       = questionLimit === null ? "∞" : questionLimit;
   const hasReachedQLimit = questionLimit !== null && questions.length >= questionLimit;
 
-  const clearValidation = () => { setValidationError(""); setShowValidationModal(false); };
+  const clearValidation = () => setValidationError("");
 
   const handleInputChange = (index, field, value) => {
     const updated = [...questions];
-    updated[index][field] = value;
+    updated[index] = { ...updated[index], [field]: value };
     const q = updated[index];
     updated[index].isSingle = !q.isConditional && !q.isTextBox && !q.isMultiChoice;
     setQuestions(updated); clearValidation();
@@ -436,6 +392,7 @@ export default function CreateSurvey() {
   const setQuestionKind = (index, kind) => {
     const u = [...questions];
     const q = { ...u[index] };
+    if (kindOf(q) === kind) return; // no change (select may report the same value twice)
     q.isSingle      = kind === "single";
     q.isMultiChoice = kind === "multi";
     q.isConditional = kind === "conditional";
@@ -476,6 +433,17 @@ export default function CreateSurvey() {
     clearValidation();
   };
 
+  // Pre-fill a template when opened with ?template=<key> (e.g. from the Attribution page). New surveys only.
+  const [searchParams] = useSearchParams();
+  const templateApplied = useRef(false);
+  useEffect(() => {
+    if (templateApplied.current || isEditing) return;
+    templateApplied.current = true;
+    const tpl = SURVEY_TEMPLATES.find((x) => x.key === searchParams.get("template"));
+    if (tpl) applyTemplate(tpl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // ── Product / collection picker ──
   const pickResources = async () => {
     try {
@@ -484,26 +452,31 @@ export default function CreateSurvey() {
       if (selected) setTargetItems(selected.map((r) => ({ id: r.id, title: r.title })));
     } catch (e) { console.error("Resource picker failed:", e); }
   };
-  const handleAddOption      = (qi) => { const u = [...questions]; u[qi].options.push({ text: "" }); setQuestions(u); };
-  const handleRemoveOption   = (qi, oi) => { const u = [...questions]; u[qi].options = u[qi].options.filter((_, i) => i !== oi); setQuestions(u); };
+  const handleAddOption    = (qi) => { const u = [...questions]; u[qi] = { ...u[qi], options: [...u[qi].options, { text: "" }] }; setQuestions(u); };
+  const handleRemoveOption = (qi, oi) => { const u = [...questions]; u[qi] = { ...u[qi], options: u[qi].options.filter((_, i) => i !== oi) }; setQuestions(u); };
+  const handleOptionText   = (qi, oi, v) => {
+    const u = [...questions];
+    u[qi] = { ...u[qi], options: u[qi].options.map((o, i) => (i === oi ? { ...o, text: v } : o)) };
+    setQuestions(u); clearValidation();
+  };
 
   // AI Suggest
   const handleAISuggest = async () => {
     setAiLoading(true); setAiError(""); setAiSuggestions([]); setSelectedSuggestions([]);
     setAiStoreName(""); setAiSuggestModalOpen(true);
     setAiLanguageLabel(LANGUAGES[surveyLanguage]?.label ?? "English");
-    setAiLanguageFlag(LANGUAGES[surveyLanguage]?.flag ?? "");
     try {
       const res = await fetch("/api/suggest-questions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: LANGUAGES[surveyLanguage]?.isoCode ?? "en" }) });
       const data = await res.json();
       if (data.error) { setAiError(data.error); }
-      else { setAiSuggestions(data.questions); setAiStoreName(data.storeName || ""); setAiPlanName(data.planName || "free"); setAiLanguageLabel(data.languageLabel || LANGUAGES[surveyLanguage]?.label || "English"); setAiLanguageFlag(data.languageFlag || LANGUAGES[surveyLanguage]?.flag || ""); }
+      else { setAiSuggestions(data.questions || []); setAiStoreName(data.storeName || ""); setAiLanguageLabel(data.languageLabel || LANGUAGES[surveyLanguage]?.label || "English"); }
     } catch { setAiError("Failed to connect to AI."); }
     finally { setAiLoading(false); }
   };
 
-  const handleToggleSuggestion = (idx) => setSelectedSuggestions((p) => p.includes(idx) ? p.filter((i) => i !== idx) : [...p, idx]);
+  const setSuggestionSelected = (idx, on) => setSelectedSuggestions((p) => (on ? (p.includes(idx) ? p : [...p, idx]) : p.filter((i) => i !== idx)));
   const handleSelectAll = () => setSelectedSuggestions(selectedSuggestions.length === aiSuggestions.length ? [] : aiSuggestions.map((_, i) => i));
+  const closeAiModal = () => { if (!aiLoading) { setAiSuggestModalOpen(false); setSelectedSuggestions([]); } };
 
   const handleAddSuggestedQuestions = () => {
     const cleaned = questions.filter((q) => q.text.trim() !== "" || q.options.some((o) => o.text.trim() !== ""));
@@ -518,10 +491,8 @@ export default function CreateSurvey() {
     setAiSuggestModalOpen(false); setSelectedSuggestions([]);
   };
 
-  const getTypeInfo = (type) => QUESTION_TYPES[type] || QUESTION_TYPES.single;
-
   const validateForm = () => {
-    const err = (msg) => { setValidationError(msg); setShowValidationModal(true); return false; };
+    const err = (msg) => { setValidationError(msg); return false; };
     if (!surveyTitle || !surveyTitle.trim()) return err(t("survey_title_required"));
     if (questions.length === 0) return err(t("must_have_question"));
     if (questionLimit !== null && questions.length > questionLimit) return err(t("plan_allows_only", { plan: PLAN_LABELS[planName], limit: questionLimit }));
@@ -544,723 +515,484 @@ export default function CreateSurvey() {
     return true;
   };
 
-  const handleFormSubmit = (e) => { if (!validateForm()) { e.preventDefault(); return false; } clearValidation(); return true; };
+  // Posts the same fields the old <Form> sent, so the action above is unchanged.
+  const handleSave = () => {
+    if (isSubmitting) return;
+    if (!validateForm()) {
+      if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    clearValidation();
+    const fd = new FormData();
+    fd.append("quizTitle", surveyTitle);
+    fd.append("questions", JSON.stringify(questions));
+    fd.append("surveyId", isEditing ? String(editSurvey.id) : "");
+    fd.append("language", surveyLanguage);
+    fd.append("isFrenchVersion", String(surveyLanguage === "french"));
+    fd.append("returnLang", uiLanguage);
+    fd.append("isActive", String(isActive));
+    fd.append("startsAt", startsAt);
+    fd.append("endsAt", endsAt);
+    fd.append("targetType", targetType);
+    fd.append("targetValue", targetValueJson);
+    fd.append("placement", placement);
+    fd.append("pageTargets", JSON.stringify(pageTargets));
+    fd.append("design", JSON.stringify(design));
+    submit(fd, { method: "post" });
+  };
+
+  useEffect(() => {
+    if (actionData?.error && typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [actionData]);
+
+  const saveLabel = isEditing ? t("update_survey") : t("save_survey");
+  const languageOptions = Object.entries(LANGUAGES).map(([key, { label }]) => {
+    const alreadyUsed = usedLanguages.includes(key) && !(isEditing && getLang(editSurvey) === key);
+    return { label: alreadyUsed ? `${label} (already used)` : label, value: key, disabled: alreadyUsed };
+  });
 
   return (
-    <Page fullWidth>
-      <style>{`
-header.sv-header img {
-    width: 230px;
-    height: auto;
-}
-/* Reference image layout — scoped, non-destructive styling */
-.sv-page {color:#091a4c; padding:8px 16px 35px; max-width:1120px; margin:0 auto; position:relative;}
-.sv-page::before {content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(circle at 5% 10%,#dbeaff,transparent 38%),radial-gradient(circle at 95% 88%,#eee6ff,transparent 34%),#eef8ff;}
-.sv-page .Polaris-Text--root {color:inherit;}
-.sv-header {display:flex;justify-content:space-between;align-items:center;min-height:140px;gap:16px;position:relative;}
-.sv-header-left {display:flex;align-items:flex-start;gap:22px;}
-.sv-back {border:1px solid #d3e5ff;border-radius:12px;background:#ffffffb9;color:#1467ff;width:48px;height:48px;cursor:pointer;font-size:29px;box-shadow:0 6px 16px #3475bd12;}
-.sv-heading {font-size:36px;font-weight:800;letter-spacing:-1.4px;line-height:1.14;color:#091a4c;}
-.sv-heading span,.sv-panel-title span {color:#0766ff;}
-.sv-subtitle {color:#56709c;font-size:15px;margin-top:8px;}
-.sv-hero-illustration {width:240px;height:140px;object-fit:contain;}
-.sv-plan {background:#ffffffed;border:1px solid #dce9ff;border-radius:15px;padding:16px 22px;box-shadow:0 9px 23px #2d69b013;margin-bottom:22px;}
-.sv-plan .Polaris-Badge {background:#e1efff;color:#0865ef;padding:5px 11px;}
-.sv-panel {background:#fff;border:1px solid #e0eaff;border-radius:18px;padding:22px;box-shadow:0 13px 35px #2763b015;}
-.sv-panel-title {font-size:25px;font-weight:800;letter-spacing:-.8px;}
-.sv-panel .Polaris-Divider {display:none;}
+    <s-page heading={isEditing ? "Edit survey" : "Create survey"}>
+      <s-link slot="breadcrumb-actions" href="/app/analytics">Surveys</s-link>
+      <s-button slot="primary-action" variant="primary" loading={bool(isSubmitting)} onClick={handleSave}>{saveLabel}</s-button>
+      <s-button slot="secondary-actions" icon="magic" disabled={bool(isSubmitting)} onClick={handleAISuggest}>{t("ai_suggest_btn")}</s-button>
 
+      {isSubmitting && (
+        <s-banner tone="info">{`${isEditing ? t("updating_survey") : t("creating_survey")} ${t("please_wait")}`}</s-banner>
+      )}
+      {actionData?.error && (
+        <s-banner tone={actionData.limitReached ? "warning" : "critical"} heading={actionData.limitReached ? "Plan limit reached" : "Could not save the survey"}>
+          {actionData.error}
+          {actionData.limitReached && (
+            <s-button slot="secondary-actions" variant="secondary" onClick={() => navigate("/app/billing")}>{t("upgrade_for_more")}</s-button>
+          )}
+        </s-banner>
+      )}
+      {validationError && (
+        <s-banner tone="critical" heading="Please fix this before saving">{validationError}</s-banner>
+      )}
 
-.sv-step::after {content:"";position:absolute;left:-32px;top:51px;bottom:-22px;width:1px;background:#d9e8ff;}
-.sv-step:last-of-type::after {display:none;}
-.sv-step > .Polaris-Card,.sv-step > .Polaris-LegacyCard,.sv-step > .Polaris-BlockStack {background:#fff;border:1px solid #e3ebfc;border-radius:14px;padding:18px;box-shadow:0 4px 18px #2a5eac09;}
-.sv-step .Polaris-Text--headingMd,.sv-step .Polaris-Text--headingSm {font-weight:750;color:#0c1b4b;}
-.sv-template-grid .sv-template {border:1px solid #dcecff;border-radius:14px;padding:16px;background:linear-gradient(120deg,#eef8ff,#f8fcff);min-height:136px;display:flex;align-items:center;gap:16px;}
-.sv-template-grid .sv-template:nth-child(4n+2){background:linear-gradient(120deg,#fff0fa,#fff9fd);border-color:#ffdef2;}
-.sv-template-grid .sv-template:nth-child(4n+3){background:linear-gradient(120deg,#f2f0ff,#faf9ff);border-color:#e7e0ff;}
-.sv-template-grid .sv-template:nth-child(4n+4){background:linear-gradient(120deg,#e9faf7,#f5fffd);border-color:#d6f3ec;}
-.sv-template-icon {flex:none;width:66px;height:66px;border-radius:20px;background:#d8efff;display:grid;place-items:center;font-size:32px;}
-.sv-template:nth-child(4n+2) .sv-template-icon{background:#ffe0f2;}.sv-template:nth-child(4n+3) .sv-template-icon{background:#e6dfff;}.sv-template:nth-child(4n+4) .sv-template-icon{background:#cbf5e9;}
-.sv-page .Polaris-Button {border-radius:10px;}
-.sv-page .Polaris-Button--variantPrimary {background:linear-gradient(110deg,#116bff,#7847ff)!important;border-color:transparent!important;color:white!important;box-shadow:0 6px 13px #275fff1c;}
-.sv-save .Polaris-Button {min-height:49px;font-size:16px;font-weight:700;}
-.sv-page .Polaris-TextField__Input,.sv-page .Polaris-Select__Input {border-radius:9px;}
-.sv-page .Polaris-Text--subdued {color:#57709f;}
-@media(max-width:700px){.sv-page{padding:4px 8px 25px}.sv-header{min-height:108px}.sv-heading{font-size:26px}.sv-header-left{gap:10px}.sv-back{width:38px;height:38px;font-size:23px}.sv-hero-illustration{width:95px;height:95px}.sv-panel{padding:12px}.sv-plan{padding:13px}.sv-step{margin-left:36px}.sv-step::before{left:-37px;width:30px;height:30px;font-size:15px}.sv-step::after{left:-22px;top:45px}.sv-step > .Polaris-Card,.sv-step > .Polaris-LegacyCard,.sv-step > .Polaris-BlockStack{padding:12px}.sv-template-grid .sv-template{min-height:115px;padding:11px;gap:10px}.sv-template-icon{width:47px;height:47px;font-size:24px}}
+      {/* ── Templates ── */}
+      {!isEditing && (
+        <s-section heading="Start from a template">
+          <s-stack gap="base">
+            <s-paragraph color="subdued">
+              {`Fills in the title and questions. You can change everything afterwards.${questionLimit !== null ? ` Your ${PLAN_LABELS[planName]} plan keeps the first ${questionLimit} question(s).` : ""}`}
+            </s-paragraph>
+            <s-query-container>
+              <s-grid gridTemplateColumns="@container (inline-size > 560px) 1fr 1fr, 1fr" gap="base">
+                {SURVEY_TEMPLATES.map((tpl, i) => (
+                  <s-box key={tpl.key} padding="base" borderRadius="base" border="base">
+                    <s-stack direction="inline" gap="base" alignItems="start">
+                      <s-icon type={TEMPLATE_ICONS[i % TEMPLATE_ICONS.length]} tone="info" />
+                      <s-stack gap="small-200">
+                        <s-text type="strong">{tpl.name}</s-text>
+                        <s-text color="subdued">{tpl.description}</s-text>
+                        <s-box>
+                          <s-button variant="secondary" disabled={bool(isSubmitting)} onClick={() => applyTemplate(tpl)}>Use this template</s-button>
+                        </s-box>
+                      </s-stack>
+                    </s-stack>
+                  </s-box>
+                ))}
+              </s-grid>
+            </s-query-container>
+          </s-stack>
+        </s-section>
+      )}
 
-        @keyframes slideIn { from { opacity:0; transform:translateY(-10px); } to { opacity:1; transform:translateY(0); } }
-        .animate-slide-in { animation: slideIn 0.3s ease-out; }
-        .ai-card { cursor:pointer; border-radius:8px; padding:14px 16px; transition:all 0.2s ease; border:1px solid #e1e3e5; background:#fff; }
-        .ai-card:hover { border-color:#b5b5b5; }
-        .ai-card.selected { border-color:#008060; background:#f0fdf4; }
-        .lang-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; }
-        .lang-btn { padding:10px 12px; border-radius:8px; border:1px solid #e1e3e5; background:#fff; cursor:pointer; text-align:center; transition:all 0.18s ease; font-size:14px; }
-        .lang-btn:hover { border-color:#b5b5b5; background:#f9f9f9; }
-        .lang-btn.lang-selected { border-color:#008060; background:#f0fdf4; font-weight:600; }
-        .lang-btn.lang-disabled { opacity:0.4; cursor:not-allowed; }
-      `}</style>
+      {/* ── Survey details ── */}
+      <s-section heading={t("survey_details")}>
+        <s-stack gap="base">
+          <TextField
+            label={t("survey_title_label")}
+            name="quizTitle"
+            value={surveyTitle}
+            onChange={(v) => { setSurveyTitle(v); clearValidation(); }}
+            placeholder={t("survey_title_placeholder")}
+            details={t("survey_title_help")}
+            autocomplete="off"
+            required
+            disabled={isSubmitting}
+          />
 
-      <div className="sv-page">
-      <header className="sv-header">
-        <div className="sv-header-left">
-          <button type="button" className="sv-back" aria-label="Back to dashboard" onClick={() => navigate(withLang("/app/"))}><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m14 5-7 7 7 7M7 12h14"></path></svg></button>
-          <div><div className="sv-heading">{isEditing ? "Edit" : "Create New"} <span>Survey</span> ✨</div><div className="sv-subtitle">{isEditing ? t("edit_survey_subtitle") : t("create_survey_subtitle")}</div></div>
-        </div>
-<img src="/feedback-logo/logo-3.png" alt="Feedback Logo" />
-        {/* <svg className="sv-hero-illustration" viewBox="0 0 240 140" aria-hidden="true"><rect x="45" y="20" width="130" height="108" rx="20" fill="#8acbff" transform="rotate(-9 45 20)"/><rect x="75" y="10" width="112" height="109" rx="16" fill="#f9fdff" stroke="#9bd4ff" strokeWidth="7" transform="rotate(8 75 10)"/><circle cx="103" cy="43" r="12" fill="#1675ff"/><path d="m97 43 5 5 8-10" stroke="white" strokeWidth="3" fill="none"/><circle cx="99" cy="79" r="12" fill="#1675ff"/><path d="m93 79 5 5 8-10" stroke="white" strokeWidth="3" fill="none"/><path d="M126 41h39 M126 54h25 M123 80h39 M123 92h26" stroke="#6db4ff" strokeWidth="6" strokeLinecap="round"/><path d="m177 96 26-44 13 9-26 44-20 8z" fill="#fa48af" stroke="#d7339a" strokeWidth="2"/><path d="m170 113 20-8-14-9z" fill="#ffcf75"/><path d="M38 28 25 16 M29 55H12 M208 20l9-12" stroke="#2377ff" strokeWidth="6" strokeLinecap="round"/></svg> */}
-      </header>
-      <BlockStack gap="500">
+          {/* Only for older surveys created in another language */}
+          {isEditing && surveyLanguage !== "default" && (
+            <Select
+              label={t("survey_language")}
+              options={languageOptions}
+              value={surveyLanguage}
+              onChange={(v) => { if (LANGUAGES[v]) setSurveyLanguage(v); }}
+              details={`${t("language_help")} Yes / No questions show "${condLabels.yes} / ${condLabels.no}".`}
+              disabled={isSubmitting}
+            />
+          )}
+        </s-stack>
+      </s-section>
 
-        {/* ── Top Bar with UI language dropdown ── */}
-        <div style={{display:"none"}}><InlineStack align="space-between" blockAlign="center" wrap={false}>
-          <Text variant="bodyMd" tone="subdued">
-            {isEditing ? t("edit_survey_subtitle") : t("create_survey_subtitle")}
-          </Text>
-          <InlineStack gap="300" blockAlign="center">
-          </InlineStack>
-        </InlineStack>
+      {/* ── Questions ── */}
+      <s-section heading={t("questions_heading")}>
+        <s-button slot="secondary-actions" variant="secondary" icon="plus" disabled={bool(isSubmitting || hasReachedQLimit)} onClick={handleAddQuestion}>
+          {t("add_question")}
+        </s-button>
+        <s-stack gap="base">
+          <s-stack direction="inline" gap="small-200" alignItems="center">
+            <s-badge tone={hasReachedQLimit ? "warning" : "info"}>{`${questions.length} / ${limitLabel}`}</s-badge>
+            <s-text color="subdued">
+              {questionLimit === null ? t("unlimited_on_advanced") : t("plan_allows", { plan: PLAN_LABELS[planName], limit: questionLimit })}
+            </s-text>
+          </s-stack>
 
-        </div>
-        {/* ── Plan Bar ── */}
-        <div className="sv-plan">
-          <InlineStack align="space-between" blockAlign="center" wrap>
-            <InlineStack gap="400" blockAlign="center">
-              <Text variant="bodyMd">{t("store_label")}: <strong>{shop}</strong></Text>
-              <Badge tone={planName === "advanced" ? "success" : planName === "pro" ? "info" : "subdued"}>
-                {PLAN_LABELS[planName]} {t("plan_label")}
-              </Badge>
-              <Text variant="bodySm" tone="subdued">
-                {questionLimit === null ? t("unlimited_questions") : `${questionLimit} ${t("questions_per_survey_label")}`}
-              </Text>
-            </InlineStack>
-            <Button size="slim" onClick={() => navigate(withLang("/app/billing"))}>{t("manage_plan")}</Button>
-          </InlineStack>
-        </div>
+          {hasReachedQLimit && questionLimit !== null && (
+            <s-banner tone="warning">
+              {t("question_limit_reached", { limit: questionLimit, plan: PLAN_LABELS[planName] })}
+              <s-button slot="secondary-actions" variant="secondary" onClick={() => navigate("/app/billing")}>{t("upgrade_for_more")}</s-button>
+            </s-banner>
+          )}
 
-        {isSubmitting && (
-          <Banner tone="info">
-            <InlineStack gap="200" blockAlign="center">
-              <Spinner size="small" />
-              <Text variant="bodyMd" fontWeight="semibold">{isEditing ? t("updating_survey") : t("creating_survey")} {t("please_wait")}</Text>
-            </InlineStack>
-          </Banner>
-        )}
+          {questions.length === 0 && (
+            <s-box padding="base" borderRadius="base" border="base" background="subdued">
+              <s-stack gap="small-200" alignItems="start">
+                <s-text type="strong">No questions yet</s-text>
+                <s-text color="subdued">Pick a template above, use AI suggestions, or add your first question.</s-text>
+                <s-button variant="primary" icon="plus" disabled={bool(isSubmitting || hasReachedQLimit)} onClick={handleAddQuestion}>{t("add_question")}</s-button>
+              </s-stack>
+            </s-box>
+          )}
 
-        {actionData?.error && (
-          <Banner tone={actionData.limitReached ? "warning" : "critical"} action={actionData.limitReached ? { content: t("upgrade_for_more"), onAction: () => navigate(withLang("/app/billing")) } : undefined}>
-            <InlineStack gap="200" blockAlign="center">
-              
-              <Text variant="bodyMd" fontWeight="semibold">{actionData.error}</Text>
-            </InlineStack>
-          </Banner>
-        )}
+          {questions.map((question, index) => {
+            const kind = kindOf(question);
+            const kindBadge = KIND_BADGES[kind] ?? KIND_BADGES.single;
+            const canBranch = ["single", "conditional", "rating", "nps"].includes(kind);
+            return (
+              <s-box key={index} padding="base" borderRadius="base" border="base">
+                <s-stack gap="base">
+                  <s-stack direction="inline" gap="small-200" alignItems="center" justifyContent="space-between">
+                    <s-stack direction="inline" gap="small-200" alignItems="center">
+                      <s-heading>{`${t("question_label")} ${index + 1}`}</s-heading>
+                      <s-badge tone={kindBadge.tone}>{kindBadge.label}</s-badge>
+                    </s-stack>
+                    <s-button variant="tertiary" tone="critical" icon="delete" accessibilityLabel={t("remove_question")} disabled={bool(isSubmitting)} onClick={() => handleRemoveQuestion(index)} />
+                  </s-stack>
 
-        {validationError && (
-          <Banner tone="critical" onDismiss={clearValidation}>
-            <InlineStack gap="200" blockAlign="center">
-              
-              <Text variant="bodyMd" fontWeight="semibold">{validationError}</Text>
-            </InlineStack>
-          </Banner>
-        )}
+                  <Select label={t("question_type")} options={KIND_OPTIONS} value={kind} onChange={(v) => setQuestionKind(index, v)} disabled={isSubmitting} />
 
-        {/* ═══════════════════════════════════════════════════
-            Survey Form
-        ═══════════════════════════════════════════════════ */}
-        <Form method="post" onSubmit={handleFormSubmit}>
-          <div className="sv-panel">
-            <BlockStack gap="500">
-              <InlineStack align="space-between" blockAlign="center">
-                <div className="sv-panel-title">{isEditing ? "Edit" : "Create New"} <span>Survey</span></div>
-                <Button onClick={handleAISuggest} disabled={isSubmitting}>{t("ai_suggest_btn")}</Button>
-              </InlineStack>
-              <Divider />
-
-              <FormLayout>
-                {/* ── Templates ── */}
-                {!isEditing && (
-                  <div className="sv-step" data-step="1"><Card padding="400">
-                    <BlockStack gap="300">
-                      <BlockStack gap="100">
-                        <Text variant="headingSm" fontWeight="bold">Start from a template</Text>
-                        <Text variant="bodySm" tone="subdued">Fills in the title and questions. You can change everything afterwards.{questionLimit !== null ? ` Your ${PLAN_LABELS[planName]} plan keeps the first ${questionLimit} question(s).` : ""}</Text>
-                      </BlockStack>
-                      <div className="sv-template-grid"><InlineGrid columns={{ xs: 1, md: 2 }} gap="300">
-                        {SURVEY_TEMPLATES.map((tpl) => (
-                        
-<div key={tpl.key} className="sv-template">
-  <div className="sv-template-icon">
-    {SURVEY_TEMPLATES.indexOf(tpl) % 4 === 0 ? (
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" aria-hidden="true">
-        <defs>
-          <linearGradient id="chatBlue" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#168FFF"/>
-            <stop offset="100%" stopColor="#0865F5"/>
-          </linearGradient>
-        </defs>
-        <path d="M24 3.5C12.4 3.5 3 11.3 3 21c0 5.3 2.8 10 7.3 13.1L8 43l10.1-4.3c1.9.5 3.9.8 5.9.8 11.6 0 21-7.8 21-17.5S35.6 3.5 24 3.5Z" fill="url(#chatBlue)"/>
-        <g fill="#FFFFFF">
-          <circle cx="14.5" cy="21" r="2.5"/>
-          <circle cx="24" cy="21" r="2.5"/>
-          <circle cx="33.5" cy="21" r="2.5"/>
-        </g>
-      </svg>
-    ) : SURVEY_TEMPLATES.indexOf(tpl) % 4 === 1 ? (
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" aria-hidden="true">
-        <defs>
-          <linearGradient id="starPink" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#FF78C7"/>
-            <stop offset="55%" stopColor="#FF35A6"/>
-            <stop offset="100%" stopColor="#F20B85"/>
-          </linearGradient>
-        </defs>
-        <path d="M21 4.8Q24 1.2 27 4.8L31.5 14.1 41.7 15.6Q46.5 16.3 43 20L35.5 27.2 37.3 37.4Q38.1 42.1 33.8 39.8L24 34.6 14.2 39.8Q9.9 42.1 10.7 37.4L12.5 27.2 5 20Q1.5 16.3 6.3 15.6L16.5 14.1Z" fill="url(#starPink)"/>
-        <path d="M21 7 17.3 15.8 7.3 17.1 14.7 24.2 12.9 34.1 22.2 29.2" fill="none" stroke="#FFB6E2" strokeWidth="1.2" strokeLinecap="round" opacity=".75"/>
-      </svg>
-    ) : SURVEY_TEMPLATES.indexOf(tpl) % 4 === 2 ? (
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 40" width="48" height="40" aria-hidden="true">
-        <defs>
-          <linearGradient id="truckPurple" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#A56BFF"/>
-            <stop offset="100%" stopColor="#6938F5"/>
-          </linearGradient>
-        </defs>
-        <path d="M4 5Q4 3 7 3H29Q31 3 31 6V10H37Q39 10 40 13L44 21V29H39A5 5 0 0 0 29 29H19A5 5 0 0 0 9 29H4Z" fill="url(#truckPurple)"/>
-        <path d="M31 13H36Q37 13 38 15L41 21H31Z" fill="#E7D9FF"/>
-        <path d="M5 8H28V25H5Z" fill="#8953F8" opacity=".35"/>
-        <circle cx="14" cy="29" r="4.5" fill="#FFFFFF"/>
-        <circle cx="14" cy="29" r="3" fill="#7040F5"/>
-        <circle cx="34" cy="29" r="4.5" fill="#FFFFFF"/>
-        <circle cx="34" cy="29" r="3" fill="#7040F5"/>
-      </svg>
-    ) : (
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" aria-hidden="true">
-        <defs>
-          <linearGradient id="bagGreen" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#20D5A0"/>
-            <stop offset="100%" stopColor="#00B98A"/>
-          </linearGradient>
-        </defs>
-        <path d="M15 16V12a9 9 0 0 1 18 0v4" fill="none" stroke="#00BD91" strokeWidth="3.5" strokeLinecap="round"/>
-        <path d="M10 15Q10 13 13 13H35Q38 13 38.5 16L42 38Q42.5 42 38 42H10Q6 42 6.5 38Z" fill="url(#bagGreen)"/>
-        <circle cx="17" cy="18" r="2" fill="#D9FFF3"/>
-        <circle cx="31" cy="18" r="2" fill="#D9FFF3"/>
-      </svg>
-    )}
-  </div>
-
-  <BlockStack gap="200">
-    <Text variant="bodyMd" fontWeight="bold">
-      {tpl.name}
-    </Text>
-    <Text variant="bodySm" tone="subdued">
-      {tpl.description}
-    </Text>
-    <div>
-      <Button
-        size="slim"
-        onClick={() => applyTemplate(tpl)}
-        disabled={isSubmitting}
-      >
-        Use this template
-      </Button>
-    </div>
-  </BlockStack>
-</div>
-
-                        ))}
-                      </InlineGrid></div>
-                    </BlockStack>
-                  </Card></div>
-                )}
-
-                {/* ── Survey Details ── */}
-                <div className="sv-step" data-step="2"><BlockStack gap="400">
-                  <InlineStack gap="200" blockAlign="center">
-                    
-                    <Text variant="headingMd" fontWeight="bold">{t("survey_details")}</Text>
-                  </InlineStack>
-
-                  <TextField
-                    label={t("survey_title_label")}
-                    value={surveyTitle}
-                    onChange={(v) => { setSurveyTitle(v); clearValidation(); }}
-                    name="quizTitle" id="quizTitle"
-                    placeholder={t("survey_title_placeholder")}
-                    requiredIndicator autoComplete="off"
-                    helpText={t("survey_title_help")}
+                  <TextArea
+                    label={t("question_text")}
+                    placeholder={t("question_placeholder")}
+                    value={question.text}
+                    onChange={(v) => handleInputChange(index, "text", v)}
+                    rows={2}
+                    required
                     disabled={isSubmitting}
                   />
 
-                  {/* ── Survey Language Selector (only when editing an older non-English survey) ── */}
-                  {isEditing && surveyLanguage !== "default" && (
-                  <Card padding="400">
-                    <BlockStack gap="300">
-                      <Text variant="headingSm" fontWeight="semibold">{t("survey_language")}</Text>
-                      <Text variant="bodySm" tone="subdued">
-                        {t("language_help")} {t("conditional_help")} <strong>{condLabels.yes} / {condLabels.no}</strong> {t("for_selected_lang")}
-                      </Text>
-                      <div className="lang-grid">
-                        {Object.entries(LANGUAGES).map(([key, { flag, label }]) => {
-                          const alreadyUsed = usedLanguages.includes(key) && !(isEditing && getLang(editSurvey) === key);
-                          const isSelected = surveyLanguage === key;
-                          const yesNo = CONDITIONAL_LABELS[key] ?? CONDITIONAL_LABELS.default;
-                          return (
-                            <button key={key} type="button"
-                              className={["lang-btn", isSelected ? "lang-selected" : "", alreadyUsed ? "lang-disabled" : ""].join(" ")}
-                              onClick={() => { if (!alreadyUsed) setSurveyLanguage(key); }}
-                              disabled={alreadyUsed || isSubmitting}
-                              title={alreadyUsed ? `Already have ${label} survey` : `${label} — ${yesNo.yes}/${yesNo.no}`}
-                            >
-                              {label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <InlineStack gap="200" blockAlign="center">
-                        <Text variant="bodySm" tone="subdued">{t("selected_label")}</Text>
-                        <Badge tone={LANGUAGES[surveyLanguage]?.badge ?? "info"}>{LANGUAGES[surveyLanguage]?.flag} {LANGUAGES[surveyLanguage]?.label}</Badge>
-                        <Badge tone="warning">{t("conditional")}: {condLabels.yes} / {condLabels.no}</Badge>
-                      </InlineStack>
-                    </BlockStack>
-                  </Card>
-                  )}
-
-                </BlockStack>
-
-                </div>
-                {/* ── Questions ── */}
-                <div className="sv-step" data-step="3"><BlockStack gap="400">
-                  <InlineStack align="space-between" blockAlign="center">
-                    <BlockStack gap="100">
-                      <InlineStack gap="200" blockAlign="center">
-                        
-                        <Text variant="headingMd" fontWeight="bold">{t("questions_heading")}</Text>
-                        <Badge tone={hasReachedQLimit ? "critical" : "info"}>{questions.length} / {limitLabel}</Badge>
-                      </InlineStack>
-                      <Text variant="bodySm" tone="subdued">
-                        {questionLimit === null ? t("unlimited_on_advanced") : t("plan_allows", { plan: PLAN_LABELS[planName], limit: questionLimit })}
-                      </Text>
-                    </BlockStack>
-                    <Tooltip content={hasReachedQLimit ? t("upgrade_to_add_more") : t("add_new_question")}>
-                      <Button onClick={handleAddQuestion} variant="primary" disabled={isSubmitting || hasReachedQLimit}>
-                        {t("add_question")}
-                      </Button>
-                    </Tooltip>
-                  </InlineStack>
-
-                  {hasReachedQLimit && questionLimit !== null && (
-                    <Banner tone="warning" action={{ content: t("upgrade_for_more"), onAction: () => navigate(withLang("/app/billing")) }}>
-                      <Text variant="bodyMd">{t("question_limit_reached", { limit: questionLimit, plan: PLAN_LABELS[planName] })}</Text>
-                    </Banner>
-                  )}
-                  <Divider />
-                </BlockStack>
-
-                </div>
-                {/* ── Question Cards ── */}
-                <BlockStack gap="400">
-                  {questions.map((question, index) => (
-                    <div key={index} className="animate-slide-in">
-                      <Card padding="400">
-                        <BlockStack gap="400">
-                          <InlineStack align="space-between" blockAlign="start">
-                            <InlineStack gap="300" blockAlign="center">
-                              <Badge tone="success" size="large">Q{index + 1}</Badge>
-                              <Text variant="headingSm" fontWeight="semibold">{t("question_label")} {index + 1}</Text>
-                              {question.isSingle      && <Badge tone="attention">{t("single_label")}</Badge>}
-                              {question.isConditional && <Badge tone="warning">{t("conditional_label")}</Badge>}
-                              {question.isMultiChoice && <Badge tone="success">{t("multi_label")}</Badge>}
-                              {question.isTextBox     && <Badge tone="info">{t("textbox_label")}</Badge>}
-                              {question.questionType === "rating" && <Badge tone="attention">Rating 1-5</Badge>}
-                              {question.questionType === "nps"    && <Badge tone="attention">NPS 0-10</Badge>}
-                            </InlineStack>
-                            <Tooltip content={t("remove_question")}>
-                              <Button onClick={() => handleRemoveQuestion(index)} variant="plain" tone="critical" disabled={isSubmitting} />
-                            </Tooltip>
-                          </InlineStack>
-
-                          {/* Type selector */}
-                          <Select
-                            label={t("question_type")}
-                            options={KIND_OPTIONS}
-                            value={kindOf(question)}
-                            onChange={(v) => setQuestionKind(index, v)}
-                            disabled={isSubmitting}
-                          />
-
-                          <TextField label={t("question_text")} placeholder={t("question_placeholder")} value={question.text} onChange={(v) => { handleInputChange(index, "text", v); clearValidation(); }} autoComplete="off" multiline={2} requiredIndicator disabled={isSubmitting} />
-
-                          {!question.isTextBox && !question.questionType && (
-                            <BlockStack gap="300">
-                              <InlineStack align="space-between" blockAlign="center">
-                                <Text variant="bodySm" fontWeight="medium">{t("answer_options")}</Text>
-                                {!question.isConditional && (
-                                  <Button onClick={() => handleAddOption(index)} tone="success" size="slim" disabled={isSubmitting}>{t("add_option")}</Button>
-                                )}
-                              </InlineStack>
-                              {question.isConditional ? (
-                                <BlockStack gap="200">
-                                  <div style={{ border: "1px solid #e1e3e5", borderRadius: 6, padding: "8px 12px", background: "#fafbfb" }}>
-                                    <InlineStack gap="200" blockAlign="center">
-                                      <span style={{ color: "#008060", fontWeight: 600 }}>Yes</span>
-                                      <TextField disabled value={condLabels.yes} helpText={t("yes_in_lang", { lang: LANGUAGES[surveyLanguage]?.label })} />
-                                    </InlineStack>
-                                  </div>
-                                  <div style={{ border: "1px solid #e1e3e5", borderRadius: 6, padding: "8px 12px", background: "#fafbfb" }}>
-                                    <InlineStack gap="200" blockAlign="center">
-                                      <span style={{ color: "#d82c0d", fontWeight: 600 }}>No</span>
-                                      <TextField disabled value={condLabels.no} helpText={t("no_in_lang", { lang: LANGUAGES[surveyLanguage]?.label })} />
-                                    </InlineStack>
-                                  </div>
-                                </BlockStack>
-                              ) : (
-                                <BlockStack gap="200">
-                                  {question.options.map((option, oIdx) => (
-                                    <div key={oIdx} style={{ border: "1px solid #e1e3e5", borderRadius: 6, padding: "8px 12px", background: "#fafbfb" }}>
-                                      <InlineStack gap="200" blockAlign="center">
-                                        <Text variant="bodySm" fontWeight="semibold" tone="subdued">{oIdx + 1}</Text>
-                                        <Box width="100%">
-                                          <TextField placeholder={`${t("option_placeholder")} ${oIdx + 1}`} value={option.text}
-                                            onChange={(v) => { const u = [...questions]; u[index].options[oIdx].text = v; setQuestions(u); clearValidation(); }}
-                                            autoComplete="off" requiredIndicator disabled={isSubmitting} />
-                                        </Box>
-                                        <Tooltip content={t("remove_option")}>
-                                          <Button onClick={() => handleRemoveOption(index, oIdx)} tone="critical" size="slim" disabled={isSubmitting} />
-                                        </Tooltip>
-                                      </InlineStack>
-                                    </div>
-                                  ))}
-                                </BlockStack>
-                              )}
-                            </BlockStack>
-                          )}
-
-                          {question.questionType && (
-                            <Banner tone="info">
-                              <Text variant="bodySm">
-                                {question.questionType === "rating"
-                                  ? "Customers pick 1 to 5 stars. The answer is saved as a number from 1 to 5."
-                                  : "Customers pick a score from 0 (not likely) to 10 (very likely). The answer is saved as a number from 0 to 10."}
-                              </Text>
-                            </Banner>
-                          )}
-
-                          {question.isTextBox && (
-                            <Banner tone="info"><Text variant="bodySm">{t("textbox_hint")}</Text></Banner>
-                          )}
-
-                          {/* Skip logic */}
-                          {["single", "conditional", "rating", "nps"].includes(kindOf(question)) && (
-                            <div style={{ border: "1px dashed #c9cce8", borderRadius: 10, padding: 12, background: "#f8f8ff" }}>
-                              <BlockStack gap="200">
-                                <InlineStack align="space-between" blockAlign="center">
-                                  <BlockStack gap="050">
-                                    <Text variant="bodySm" fontWeight="semibold">Skip logic (optional)</Text>
-                                    <Text variant="bodySm" tone="subdued">
-                                      {kindOf(question) === "conditional" && (question.branchRules || []).length === 0
-                                        ? `Default: choosing "${condLabels.no}" ends the survey. Add a rule to change that.`
-                                        : "Send customers to a later question, or end the survey, based on their answer."}
-                                    </Text>
-                                  </BlockStack>
-                                  <Button size="slim" onClick={() => handleAddRule(index)} disabled={isSubmitting}>Add rule</Button>
-                                </InlineStack>
-                                {(question.branchRules || []).map((rule, ri) => (
-                                  <InlineStack key={ri} gap="200" blockAlign="end" wrap={false}>
-                                    {(kindOf(question) === "rating" || kindOf(question) === "nps") ? (
-                                      <div style={{ minWidth: 150 }}>
-                                        <Select label="If the answer is" options={[{ label: "at most", value: "lte" }, { label: "at least", value: "gte" }, { label: "exactly", value: "eq" }]} value={rule.op} onChange={(v) => handleUpdateRule(index, ri, { op: v })} />
-                                      </div>
-                                    ) : (
-                                      <Text variant="bodySm">If the answer is</Text>
-                                    )}
-                                    <div style={{ minWidth: 130 }}>
-                                      <Select label="Value" labelHidden options={ruleValueOptions(question)} value={String(rule.value)} onChange={(v) => handleUpdateRule(index, ri, { value: v })} />
-                                    </div>
-                                    <div style={{ minWidth: 200 }}>
-                                      <Select
-                                        label="Then"
-                                        options={[
-                                          ...Array.from({ length: Math.max(0, questions.length - (index + 1)) }, (_, k) => ({ label: `Go to question ${index + 2 + k}`, value: String(index + 2 + k) })),
-                                          { label: "End the survey", value: "end" },
-                                        ]}
-                                        value={String(rule.goTo)}
-                                        onChange={(v) => handleUpdateRule(index, ri, { goTo: v === "end" ? "end" : Number(v) })}
-                                      />
-                                    </div>
-                                    <Button size="slim" tone="critical" onClick={() => handleRemoveRule(index, ri)}>Remove</Button>
-                                  </InlineStack>
-                                ))}
-                              </BlockStack>
-                            </div>
-                          )}
-                        </BlockStack>
-                      </Card>
-                    </div>
-                  ))}
-                </BlockStack>
-
-                {/* ── Where to show ── */}
-                <div className="sv-step" data-step="4"><Card padding="400">
-                  <BlockStack gap="300">
-                    <Text variant="headingMd" fontWeight="bold">Where to show</Text>
-                    <Select label="Show this survey on" options={PLACEMENT_OPTIONS} value={placement} onChange={setPlacement} disabled={isSubmitting} />
-
-                    {showsOnStorefront && (
-                      <BlockStack gap="200">
-                        <Text variant="bodySm" fontWeight="semibold">Pages</Text>
-                        <InlineStack gap="400" wrap>
-                          {PAGE_OPTIONS.map((p) => (
-                            <label key={p.value} style={{ display: "flex", gap: 6, alignItems: "center", cursor: "pointer", fontSize: 14 }}>
-                              <input type="checkbox" checked={pageTargets.includes(p.value)} onChange={() => togglePage(p.value)} disabled={isSubmitting} />
-                              {p.label}
-                            </label>
+                  {/* Answer options */}
+                  {!question.isTextBox && !question.questionType && (
+                    <s-stack gap="small-200">
+                      <s-text type="strong">{t("answer_options")}</s-text>
+                      {question.isConditional ? (
+                        <s-stack direction="inline" gap="small-200">
+                          <s-badge tone="success">{condLabels.yes}</s-badge>
+                          <s-badge tone="critical">{condLabels.no}</s-badge>
+                          <s-text color="subdued">Fixed answers for Yes / No questions.</s-text>
+                        </s-stack>
+                      ) : (
+                        <>
+                          {question.options.map((option, oIdx) => (
+                            <s-stack key={oIdx} direction="inline" gap="small-200" alignItems="center">
+                              <s-box inlineSize="100%" maxInlineSize="560px">
+                                <TextField
+                                  label={`${t("option_placeholder")} ${oIdx + 1}`}
+                                  labelAccessibilityVisibility="exclusive"
+                                  placeholder={`${t("option_placeholder")} ${oIdx + 1}`}
+                                  value={option.text}
+                                  onChange={(v) => handleOptionText(index, oIdx, v)}
+                                  autocomplete="off"
+                                  required
+                                  disabled={isSubmitting}
+                                />
+                              </s-box>
+                              <s-button variant="tertiary" icon="x" accessibilityLabel={t("remove_option")} disabled={bool(isSubmitting || question.options.length <= 1)} onClick={() => handleRemoveOption(index, oIdx)} />
+                            </s-stack>
                           ))}
-                        </InlineStack>
-                        <Banner tone="info">
-                          <Text variant="bodySm">
-                            To make it appear, add the app to your theme: Online Store &gt; Themes &gt; Customize. Turn on the <strong>Feedback survey pop-up</strong> in App embeds, or add the <strong>Feedback survey</strong> block to a page for an inline survey.
-                          </Text>
-                        </Banner>
-                      </BlockStack>
-                    )}
-                  </BlockStack>
-                </Card>
+                          <s-box>
+                            <s-button variant="tertiary" icon="plus" disabled={bool(isSubmitting)} onClick={() => handleAddOption(index)}>{t("add_option")}</s-button>
+                          </s-box>
+                        </>
+                      )}
+                    </s-stack>
+                  )}
 
+                  {question.questionType && (
+                    <s-paragraph color="subdued">
+                      {question.questionType === "rating"
+                        ? "Customers pick 1 to 5 stars. The answer is saved as a number from 1 to 5."
+                        : "Customers pick a score from 0 (not likely) to 10 (very likely). The answer is saved as a number from 0 to 10."}
+                    </s-paragraph>
+                  )}
+                  {question.isTextBox && <s-paragraph color="subdued">{t("textbox_hint")}</s-paragraph>}
+
+                  {/* Skip logic */}
+                  {canBranch && (
+                    <s-box padding="base" borderRadius="base" background="subdued">
+                      <s-stack gap="small-200">
+                        <s-stack direction="inline" gap="small-200" alignItems="center" justifyContent="space-between">
+                          <s-stack gap="small-300">
+                            <s-text type="strong">Skip logic (optional)</s-text>
+                            <s-text color="subdued">
+                              {kind === "conditional" && (question.branchRules || []).length === 0
+                                ? `Default: choosing "${condLabels.no}" ends the survey. Add a rule to change that.`
+                                : "Send customers to a later question, or end the survey, based on their answer."}
+                            </s-text>
+                          </s-stack>
+                          <s-button variant="secondary" icon="plus" disabled={bool(isSubmitting)} onClick={() => handleAddRule(index)}>Add rule</s-button>
+                        </s-stack>
+                        {(question.branchRules || []).map((rule, ri) => (
+                          <s-query-container key={ri}>
+                            <s-grid gridTemplateColumns="@container (inline-size > 620px) 1fr 1fr 1.4fr auto, 1fr" gap="small-200" alignItems="end">
+                              {(kind === "rating" || kind === "nps") ? (
+                                <Select label="If the answer is" options={[{ label: "at most", value: "lte" }, { label: "at least", value: "gte" }, { label: "exactly", value: "eq" }]} value={rule.op} onChange={(v) => handleUpdateRule(index, ri, { op: v })} />
+                              ) : (
+                                <s-text>If the answer is</s-text>
+                              )}
+                              <Select label="Value" options={ruleValueOptions(question)} value={String(rule.value)} onChange={(v) => handleUpdateRule(index, ri, { value: v })} />
+                              <Select
+                                label="Then"
+                                options={[
+                                  ...Array.from({ length: Math.max(0, questions.length - (index + 1)) }, (_, k) => ({ label: `Go to question ${index + 2 + k}`, value: String(index + 2 + k) })),
+                                  { label: "End the survey", value: "end" },
+                                ]}
+                                value={String(rule.goTo)}
+                                onChange={(v) => handleUpdateRule(index, ri, { goTo: v === "end" ? "end" : Number(v) })}
+                              />
+                              <s-button variant="tertiary" tone="critical" icon="delete" accessibilityLabel="Remove rule" onClick={() => handleRemoveRule(index, ri)} />
+                            </s-grid>
+                          </s-query-container>
+                        ))}
+                      </s-stack>
+                    </s-box>
+                  )}
+                </s-stack>
+              </s-box>
+            );
+          })}
+        </s-stack>
+      </s-section>
+
+      {/* ── Where to show ── */}
+      <s-section heading="Where to show">
+        <s-stack gap="base">
+          <Select label="Show this survey on" options={PLACEMENT_OPTIONS} value={placement} onChange={setPlacement} disabled={isSubmitting} />
+
+          {showsOnStorefront && (
+            <s-stack gap="small-200">
+              <s-text type="strong">Pages</s-text>
+              <s-query-container>
+                <s-grid gridTemplateColumns="@container (inline-size > 560px) 1fr 1fr 1fr, 1fr 1fr" gap="small-200">
+                  {PAGE_OPTIONS.map((p) => (
+                    <Checkbox
+                      key={p.value}
+                      label={p.label}
+                      checked={pageTargets.includes(p.value)}
+                      onChange={(on) => { if (on !== pageTargets.includes(p.value)) togglePage(p.value); }}
+                      disabled={isSubmitting}
+                    />
+                  ))}
+                </s-grid>
+              </s-query-container>
+              <s-banner tone="info">
+                To make it appear, add the app to your theme: Online Store &gt; Themes &gt; Customize. Turn on the "Feedback survey pop-up" in App embeds, or add the "Feedback survey" block to a page for an inline survey.
+              </s-banner>
+            </s-stack>
+          )}
+        </s-stack>
+      </s-section>
+
+      {/* ── Storefront design ── */}
+      {showsOnStorefront && (
+        <s-section heading="Design and behavior (storefront)">
+          <s-query-container>
+            <s-grid gridTemplateColumns="@container (inline-size > 700px) 1fr 1fr, 1fr" gap="base" alignItems="start">
+              <s-stack gap="base">
+                <s-grid gridTemplateColumns="1fr 1fr 1fr" gap="small-200">
+                  <ColorField label="Accent color" value={design.accent} onChange={(v) => updateDesign({ accent: v })} disabled={isSubmitting} />
+                  <ColorField label="Background" value={design.background} onChange={(v) => updateDesign({ background: v })} disabled={isSubmitting} />
+                  <ColorField label="Text color" value={design.text} onChange={(v) => updateDesign({ text: v })} disabled={isSubmitting} />
+                </s-grid>
+                <NumberField label="Corner roundness" suffix="px" min={0} max={32} step={1} value={String(design.radius)}
+                  onChange={(v) => { const n = Number(v); if (v !== "" && Number.isFinite(n)) updateDesign({ radius: Math.min(32, Math.max(0, n)) }); }}
+                  details="0 for square corners, up to 32" disabled={isSubmitting} />
+                <s-grid gridTemplateColumns="1fr 1fr" gap="small-200">
+                  <Select label="Layout" options={[{ label: "Card (border and shadow)", value: "card" }, { label: "Flat (no box)", value: "flat" }]} value={design.layout} onChange={(v) => updateDesign({ layout: v })} disabled={isSubmitting} />
+                  <Select label="Font" options={[{ label: "Same as your theme", value: "inherit" }, { label: "Sans-serif", value: "system" }, { label: "Serif", value: "serif" }, { label: "Monospace", value: "mono" }]} value={design.font} onChange={(v) => updateDesign({ font: v })} disabled={isSubmitting} />
+                </s-grid>
+                <Select label="Pop-up position" options={[{ label: "Bottom right", value: "bottom-right" }, { label: "Bottom left", value: "bottom-left" }, { label: "Center (with overlay)", value: "center" }]} value={design.position} onChange={(v) => updateDesign({ position: v })} details="Only for the pop-up. Inline surveys fill the space of the block." disabled={isSubmitting} />
+                <s-grid gridTemplateColumns="1fr 1fr" gap="small-200" alignItems="end">
+                  <Select label="Show pop-up" options={[{ label: "Right away", value: "immediate" }, { label: "After a delay", value: "delay" }, { label: "After scrolling", value: "scroll" }, { label: "When leaving the page", value: "exit" }]} value={design.trigger} onChange={(v) => updateDesign({ trigger: v })} disabled={isSubmitting} />
+                  {(design.trigger === "delay" || design.trigger === "scroll") && (
+                    <NumberField label={design.trigger === "delay" ? "Seconds" : "Scroll percent"} min={0} max={design.trigger === "delay" ? 600 : 100} value={String(design.triggerValue)}
+                      onChange={(v) => { const n = Number(v); if (v !== "" && Number.isFinite(n)) updateDesign({ triggerValue: n }); }} disabled={isSubmitting} />
+                  )}
+                </s-grid>
+                <Select label="If a visitor closes it" options={[{ label: "Show again after a week", value: "week" }, { label: "Show again next visit (new session)", value: "session" }, { label: "Show on every page view", value: "always" }]} value={design.frequency} onChange={(v) => updateDesign({ frequency: v })} details="Visitors who finish the survey never see it again." disabled={isSubmitting} />
+              </s-stack>
+
+              {/* Live preview of the storefront widget (uses the merchant's own colours on purpose) */}
+              <s-stack gap="small-200">
+                <s-text type="strong">Preview</s-text>
+                <div style={{ background: "#eef0f4", borderRadius: 12, padding: 20, minHeight: 260, display: "flex", alignItems: design.position === "center" ? "center" : "flex-end", justifyContent: design.position === "bottom-left" ? "flex-start" : design.position === "center" ? "center" : "flex-end" }}>
+                  <div style={{
+                    width: "100%", maxWidth: 320, padding: design.layout === "flat" ? 8 : 18, background: design.background, color: design.text, borderRadius: design.radius,
+                    border: design.layout === "flat" ? "none" : "1px solid rgba(0,0,0,0.12)", boxShadow: design.layout === "flat" ? "none" : "0 8px 28px rgba(0,0,0,0.12)",
+                    fontFamily: { inherit: "inherit", system: "-apple-system, Segoe UI, Roboto, sans-serif", serif: "Georgia, serif", mono: "ui-monospace, Menlo, monospace" }[design.font],
+                  }}>
+                    <div style={{ fontSize: 12, opacity: 0.65, marginBottom: 6 }}>Question 1 of 3</div>
+                    <div style={{ height: 4, borderRadius: 2, background: "rgba(0,0,0,0.08)", marginBottom: 12, overflow: "hidden" }}><div style={{ width: "33%", height: "100%", background: design.accent }} /></div>
+                    <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 12 }}>{questions[0]?.text || "How did you hear about us?"}</div>
+                    {["Google search", "Friend or family", "Instagram"].map((label, i) => (
+                      <div key={label} style={{ padding: "9px 12px", marginBottom: 8, fontSize: 14, borderRadius: Math.max(design.radius - 4, 0), border: `1px solid ${i === 1 ? design.accent : "rgba(0,0,0,0.2)"}`, background: i === 1 ? design.accent : "transparent", color: i === 1 ? "#ffffff" : design.text }}>{label}</div>
+                    ))}
+                    <div style={{ display: "inline-block", padding: "9px 16px", fontSize: 14, fontWeight: 600, color: "#fff", background: design.accent, borderRadius: Math.max(design.radius - 4, 0) }}>Next</div>
+                  </div>
                 </div>
-                {showsOnStorefront && (
-                  <Card padding="400">
-                    <BlockStack gap="400">
-                      <Text variant="headingMd" fontWeight="bold">Design and behavior (storefront)</Text>
-                      <InlineGrid columns={{ xs: 1, md: 2 }} gap="400" alignItems="start">
-                        <BlockStack gap="300">
-                          <InlineGrid columns={3} gap="300">
-                            {[["accent", "Accent color"], ["background", "Background"], ["text", "Text color"]].map(([key, label]) => (
-                              <BlockStack key={key} gap="100">
-                                <Text variant="bodySm">{label}</Text>
-                                <input type="color" value={design[key]} onChange={(e) => updateDesign({ [key]: e.target.value })} disabled={isSubmitting} style={{ width: "100%", height: 36, border: "1px solid #c9cce8", borderRadius: 8, padding: 2, background: "#fff", cursor: "pointer" }} />
-                              </BlockStack>
-                            ))}
-                          </InlineGrid>
-                          <TextField label={`Corner roundness: ${design.radius}px`} type="range" min={0} max={32} value={String(design.radius)} onChange={(v) => updateDesign({ radius: Number(v) })} autoComplete="off" disabled={isSubmitting} />
-                          <InlineGrid columns={2} gap="300">
-                            <Select label="Layout" options={[{ label: "Card (border and shadow)", value: "card" }, { label: "Flat (no box)", value: "flat" }]} value={design.layout} onChange={(v) => updateDesign({ layout: v })} disabled={isSubmitting} />
-                            <Select label="Font" options={[{ label: "Same as your theme", value: "inherit" }, { label: "Sans-serif", value: "system" }, { label: "Serif", value: "serif" }, { label: "Monospace", value: "mono" }]} value={design.font} onChange={(v) => updateDesign({ font: v })} disabled={isSubmitting} />
-                          </InlineGrid>
-                          <Select label="Pop-up position" options={[{ label: "Bottom right", value: "bottom-right" }, { label: "Bottom left", value: "bottom-left" }, { label: "Center (with overlay)", value: "center" }]} value={design.position} onChange={(v) => updateDesign({ position: v })} disabled={isSubmitting} helpText="Only for the pop-up. Inline surveys fill the space of the block." />
-                          <InlineGrid columns={2} gap="300">
-                            <Select label="Show pop-up" options={[{ label: "Right away", value: "immediate" }, { label: "After a delay", value: "delay" }, { label: "After scrolling", value: "scroll" }, { label: "When leaving the page", value: "exit" }]} value={design.trigger} onChange={(v) => updateDesign({ trigger: v })} disabled={isSubmitting} />
-                            {(design.trigger === "delay" || design.trigger === "scroll") && (
-                              <TextField label={design.trigger === "delay" ? "Seconds" : "Scroll percent"} type="number" min={0} max={design.trigger === "delay" ? 600 : 100} value={String(design.triggerValue)} onChange={(v) => updateDesign({ triggerValue: Number(v) })} autoComplete="off" disabled={isSubmitting} />
-                            )}
-                          </InlineGrid>
-                          <Select label="If a visitor closes it" options={[{ label: "Show again after a week", value: "week" }, { label: "Show again next visit (new session)", value: "session" }, { label: "Show on every page view", value: "always" }]} value={design.frequency} onChange={(v) => updateDesign({ frequency: v })} disabled={isSubmitting} helpText="Visitors who finish the survey never see it again." />
-                        </BlockStack>
+                <s-text color="subdued">The thank-you page form uses Shopify's checkout style, so these colors apply to storefront surveys only.</s-text>
+              </s-stack>
+            </s-grid>
+          </s-query-container>
+        </s-section>
+      )}
 
-                        {/* Live preview */}
-                        <BlockStack gap="200">
-                          <Text variant="bodySm" fontWeight="semibold">Preview</Text>
-                          <div style={{ background: "#eef0f4", borderRadius: 12, padding: 20, minHeight: 260, display: "flex", alignItems: design.position === "center" ? "center" : "flex-end", justifyContent: design.position === "bottom-left" ? "flex-start" : design.position === "center" ? "center" : "flex-end" }}>
-                            <div style={{
-                              width: "100%", maxWidth: 320, padding: design.layout === "flat" ? 8 : 18, background: design.background, color: design.text, borderRadius: design.radius,
-                              border: design.layout === "flat" ? "none" : "1px solid rgba(0,0,0,0.12)", boxShadow: design.layout === "flat" ? "none" : "0 8px 28px rgba(0,0,0,0.12)",
-                              fontFamily: { inherit: "inherit", system: "-apple-system, Segoe UI, Roboto, sans-serif", serif: "Georgia, serif", mono: "ui-monospace, Menlo, monospace" }[design.font],
-                            }}>
-                              <div style={{ fontSize: 12, opacity: 0.65, marginBottom: 6 }}>Question 1 of 3</div>
-                              <div style={{ height: 4, borderRadius: 2, background: "rgba(0,0,0,0.08)", marginBottom: 12, overflow: "hidden" }}><div style={{ width: "33%", height: "100%", background: design.accent }} /></div>
-                              <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 12 }}>{questions[0]?.text || "How did you hear about us?"}</div>
-                              {["Google search", "Friend or family", "Instagram"].map((label, i) => (
-                                <div key={label} style={{ padding: "9px 12px", marginBottom: 8, fontSize: 14, borderRadius: Math.max(design.radius - 4, 0), border: `1px solid ${i === 1 ? design.accent : "rgba(0,0,0,0.2)"}`, background: i === 1 ? design.accent : "transparent", color: i === 1 ? "#ffffff" : design.text }}>{label}</div>
-                              ))}
-                              <div style={{ display: "inline-block", padding: "9px 16px", fontSize: 14, fontWeight: 600, color: "#fff", background: design.accent, borderRadius: Math.max(design.radius - 4, 0) }}>Next</div>
-                            </div>
-                          </div>
-                          <Text variant="bodySm" tone="subdued">The thank-you page form uses Shopify's checkout style, so these colors apply to storefront surveys only.</Text>
-                        </BlockStack>
-                      </InlineGrid>
-                    </BlockStack>
-                  </Card>
-                )}
+      {/* ── Who sees this survey ── */}
+      <s-section heading="Who sees this survey">
+        <s-stack gap="base">
+          <s-paragraph color="subdued">With several surveys, the most specific match wins. A survey for "Every order" is used when no other survey matches.</s-paragraph>
+          {showsOnStorefront && (
+            <s-banner tone="info">On storefront pages, product and collection rules match the page the visitor is viewing, the country rule uses their country, and the minimum amount uses their cart total.</s-banner>
+          )}
+          <Select
+            label="Show this survey for"
+            options={placement === "storefront" ? STOREFRONT_TARGET_TYPES : TARGET_TYPES}
+            value={targetType}
+            onChange={(v) => { if (v !== targetType) { setTargetType(v); setTargetItems([]); clearValidation(); } }}
+            disabled={isSubmitting}
+          />
 
-                {/* ── Visibility & schedule ── */}
-                <div className="sv-step" data-step="5"><Card padding="400">
-                  <BlockStack gap="300">
-                    <Text variant="headingMd" fontWeight="bold">Visibility</Text>
-                    <label style={{ display: "flex", gap: 8, alignItems: "center", cursor: "pointer" }}>
-                      <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} disabled={isSubmitting} />
-                      <Text variant="bodyMd">Survey is on (customers can see it)</Text>
-                    </label>
-                    <InlineGrid columns={{ xs: 1, md: 2 }} gap="300">
-                      <TextField label="Start date (optional)" type="date" value={startsAt} onChange={setStartsAt} autoComplete="off" disabled={isSubmitting} helpText="Leave empty to start right away." />
-                      <TextField label="End date (optional)" type="date" value={endsAt} onChange={setEndsAt} autoComplete="off" disabled={isSubmitting} helpText="Leave empty to run until you turn it off." />
-                    </InlineGrid>
-                  </BlockStack>
-                </Card>
+          {(targetType === "product" || targetType === "collection") && (
+            <s-stack gap="small-200">
+              <s-box>
+                <s-button variant="secondary" icon={targetType === "collection" ? "collection" : "product"} disabled={bool(isSubmitting)} onClick={pickResources}>
+                  {targetItems.length > 0 ? `Change ${targetType}s` : `Select ${targetType}s`}
+                </s-button>
+              </s-box>
+              {targetItems.length > 0 && (
+                <s-stack direction="inline" gap="small-200">
+                  {targetItems.map((item) => <s-chip key={item.id}>{item.title}</s-chip>)}
+                </s-stack>
+              )}
+            </s-stack>
+          )}
 
-                </div>
-                {/* ── Who sees this survey ── */}
-                <div className="sv-step" data-step="6"><Card padding="400">
-                  <BlockStack gap="300">
-                    <Text variant="headingMd" fontWeight="bold">Who sees this survey</Text>
-                    <Text variant="bodySm" tone="subdued">
-                      With several surveys, the most specific match wins. A survey for "Every order" is used when no other survey matches.
-                    </Text>
-                    {showsOnStorefront && (
-                      <Banner tone="info">
-                        <Text variant="bodySm">On storefront pages, product and collection rules match the page the visitor is viewing, the country rule uses their country, and the minimum amount uses their cart total.</Text>
-                      </Banner>
-                    )}
-                    <Select label="Show this survey for" options={placement === "storefront" ? STOREFRONT_TARGET_TYPES : TARGET_TYPES} value={targetType} onChange={(v) => { setTargetType(v); setTargetItems([]); clearValidation(); }} disabled={isSubmitting} />
+          {targetType === "country" && (
+            <TextField label="Country codes" value={countriesText} onChange={setCountriesText} autocomplete="off" placeholder="US, IN, GB" details="Two-letter country codes, separated by commas." disabled={isSubmitting} />
+          )}
 
-                    {(targetType === "product" || targetType === "collection") && (
-                      <BlockStack gap="200">
-                        <div><Button onClick={pickResources} disabled={isSubmitting}>{targetItems.length > 0 ? `Change ${targetType}s` : `Select ${targetType}s`}</Button></div>
-                        {targetItems.length > 0 && (
-                          <InlineStack gap="200" wrap>
-                            {targetItems.map((item) => <Badge key={item.id}>{item.title}</Badge>)}
-                          </InlineStack>
-                        )}
-                      </BlockStack>
-                    )}
+          {targetType === "min_total" && (
+            <NumberField label="Minimum order total" value={minTotal} onChange={setMinTotal} min={0} details="In your store currency. Orders at or above this amount see the survey." disabled={isSubmitting} />
+          )}
+        </s-stack>
+      </s-section>
 
-                    {targetType === "country" && (
-                      <TextField label="Country codes" value={countriesText} onChange={setCountriesText} autoComplete="off" placeholder="US, IN, GB" helpText="Two-letter country codes, separated by commas." disabled={isSubmitting} />
-                    )}
+      {/* ── Bottom save (long form) ── */}
+      <s-stack direction="inline" justifyContent="end" gap="small-200">
+        <s-button variant="secondary" disabled={bool(isSubmitting)} onClick={() => navigate("/app/analytics")}>{t("cancel")}</s-button>
+        <s-button variant="primary" loading={bool(isSubmitting)} onClick={handleSave}>{saveLabel}</s-button>
+      </s-stack>
 
-                    {targetType === "min_total" && (
-                      <TextField label="Minimum order total" type="number" value={minTotal} onChange={setMinTotal} autoComplete="off" helpText="In your store currency. Orders at or above this amount see the survey." min={0} disabled={isSubmitting} />
-                    )}
-                  </BlockStack>
-                </Card>
+      {/* ── Aside: status + plan ── */}
+      <s-section slot="aside" heading="Status" padding="none">
+        <s-box padding="base" background="base" border="base" borderRadius="base">
+          <s-stack gap="base">
+            <Switch label="Survey is on" details="Customers can see it" checked={isActive} onChange={setIsActive} disabled={isSubmitting} />
+            <DateField label="Start date (optional)" value={startsAt} onChange={setStartsAt} details="Leave empty to start right away." disabled={isSubmitting} />
+            <DateField label="End date (optional)" value={endsAt} onChange={setEndsAt} details="Leave empty to run until you turn it off." disabled={isSubmitting} />
+          </s-stack>
+        </s-box>
+      </s-section>
 
-                </div>
-                {/* Hidden fields — include returnLang so redirect preserves UI language */}
-                <input type="hidden" name="questions"       value={JSON.stringify(questions)} />
-                <input type="hidden" name="surveyId"        value={isEditing ? editSurvey.id : ""} />
-                <input type="hidden" name="language"        value={surveyLanguage} />
-                <input type="hidden" name="isFrenchVersion" value={String(surveyLanguage === "french")} />
-                <input type="hidden" name="returnLang"      value={uiLanguage} />
-                <input type="hidden" name="isActive"        value={String(isActive)} />
-                <input type="hidden" name="startsAt"        value={startsAt} />
-                <input type="hidden" name="endsAt"          value={endsAt} />
-                <input type="hidden" name="targetType"      value={targetType} />
-                <input type="hidden" name="targetValue"     value={targetValueJson} />
-                <input type="hidden" name="placement"       value={placement} />
-                <input type="hidden" name="pageTargets"     value={JSON.stringify(pageTargets)} />
-                <input type="hidden" name="design"          value={JSON.stringify(design)} />
+      <s-section slot="aside" heading="Plan" padding="none">
+        <s-box padding="base" background="base" border="base" borderRadius="base">
+          <s-stack gap="small-200">
+            <s-stack direction="inline" gap="small-200" alignItems="center">
+              <s-text type="strong">{`${PLAN_LABELS[planName]} ${t("plan_label")}`}</s-text>
+              <s-badge tone={planName === "free" ? "neutral" : "success"}>{questionLimit === null ? t("unlimited_questions") : `${questionLimit} ${t("questions_per_survey_label")}`}</s-badge>
+            </s-stack>
+            <s-text color="subdued">{shop}</s-text>
+            <s-button variant="secondary" onClick={() => navigate("/app/billing")}>{t("manage_plan")}</s-button>
+          </s-stack>
+        </s-box>
+      </s-section>
 
-                <div className="sv-save"><Box paddingBlockStart="400">
-                  <Button submit variant="primary" size="large" fullWidth tone="success" loading={isSubmitting} disabled={isSubmitting}>
-                    {isEditing ? t("update_survey") : t("save_survey")}
-                  </Button>
-                </Box></div>
-              </FormLayout>
-            </BlockStack>
-          </div>
-        </Form>
-      </BlockStack></div>
-
-      {/* ── AI Modal ── */}
+      {/* ── AI modal ── */}
       <Modal
+        id="ai-suggest-modal"
         open={aiSuggestModalOpen}
-        onClose={() => { if (!aiLoading) { setAiSuggestModalOpen(false); setSelectedSuggestions([]); } }}
-        title={`${t("ai_suggest_title")} — ${aiLanguageFlag} ${aiLanguageLabel}`}
-        large
+        onClose={closeAiModal}
+        heading={`${t("ai_suggest_title")} (${aiLanguageLabel})`}
+        size="large"
         primaryAction={{ content: selectedSuggestions.length > 0 ? t("add_questions_btn", { n: selectedSuggestions.length }) : t("select_questions_below"), onAction: handleAddSuggestedQuestions, disabled: selectedSuggestions.length === 0 || aiLoading }}
-        secondaryActions={[{ content: t("cancel"), onAction: () => { setAiSuggestModalOpen(false); setSelectedSuggestions([]); }, disabled: aiLoading }]}
+        secondaryActions={[{ content: t("cancel"), onAction: closeAiModal, disabled: aiLoading }]}
       >
-        <Modal.Section>
-          <BlockStack gap="500">
-            {aiLoading && (
-              <InlineStack gap="300" blockAlign="center">
-                <Spinner size="small" />
-                <BlockStack gap="100">
-                  <Text variant="bodyMd" fontWeight="semibold">{t("ai_generating", { flag: aiLanguageFlag, lang: aiLanguageLabel })}</Text>
-                  <Text variant="bodySm" tone="subdued">{t("ai_wait")}</Text>
-                </BlockStack>
-              </InlineStack>
-            )}
-            {aiError && !aiLoading && (
-              <Banner tone="critical" action={{ content: t("try_again"), onAction: handleAISuggest }}>
-                <Text variant="bodyMd">{aiError}</Text>
-              </Banner>
-            )}
-            {!aiLoading && aiSuggestions.length > 0 && (
-              <BlockStack gap="400">
-                <Banner tone="success">
-                  <Text variant="bodyMd" fontWeight="semibold">
-                    {t("ai_generated", { flag: aiLanguageFlag, count: aiSuggestions.length, lang: aiLanguageLabel })}
-                    {aiStoreName ? ` ${t("ai_for_store", { store: aiStoreName })}` : ` ${t("ai_for_your_store")}`}
-                  </Text>
-                </Banner>
-
-                <InlineStack gap="300" wrap>
-                  <Badge tone="attention">{t("single_choice_desc")}</Badge>
-                  <Badge tone="success">{t("multi_choice_desc")}</Badge>
-                  <Badge tone="warning">{t("conditional_desc", { yes: condLabels.yes, no: condLabels.no })}</Badge>
-                  <Badge tone="info">{t("textbox_desc")}</Badge>
-                </InlineStack>
-
-                <InlineStack align="space-between" blockAlign="center">
-                  <Text variant="bodySm" fontWeight="bold">{t("selected_of", { sel: selectedSuggestions.length, total: aiSuggestions.length })}</Text>
-                  <Button size="slim" variant="tertiary" onClick={handleSelectAll}>
-                    {selectedSuggestions.length === aiSuggestions.length ? t("deselect_all") : t("select_all")}
-                  </Button>
-                </InlineStack>
-
-                <BlockStack gap="300">
-                  {aiSuggestions.map((suggestion, idx) => {
-                    const isSel = selectedSuggestions.includes(idx);
-                    const ti    = getTypeInfo(suggestion.type);
-                    return (
-                      <div key={idx} className={`ai-card ${isSel ? "selected" : ""}`} onClick={() => handleToggleSuggestion(idx)}>
-                        <BlockStack gap="200">
-                          <InlineStack gap="200" blockAlign="center">
-                            <div style={{ width: 20, height: 20, borderRadius: "50%", backgroundColor: isSel ? "#008060" : "#e1e3e5", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontSize: 12, fontWeight: "bold", flexShrink: 0 }}>
-                              {idx + 1}
-                            </div>
-                            <Badge tone={ti.badge}>{ti.emoji} {ti.label}</Badge>
-                          </InlineStack>
-                          <Text variant="bodyMd" fontWeight={isSel ? "semibold" : "regular"}>{suggestion.text}</Text>
-                          {suggestion.type === "conditional" ? (
-                            <InlineStack gap="200"><Badge tone="success">{condLabels.yes}</Badge><Badge tone="critical">{condLabels.no}</Badge></InlineStack>
-                          ) : suggestion.type !== "textBox" && suggestion.options?.length > 0 ? (
-                            <InlineStack gap="200" wrap>{suggestion.options.map((opt, oi) => <Badge key={oi} tone="subdued">{typeof opt === "string" ? opt : opt.text}</Badge>)}</InlineStack>
-                          ) : suggestion.type === "textBox" ? (
-                            <Text variant="bodySm" tone="subdued">{t("customer_will_type")}</Text>
-                          ) : null}
-                        </BlockStack>
-                      </div>
-                    );
-                  })}
-                </BlockStack>
-
-                {questionLimit !== null && selectedSuggestions.length > (questionLimit - questions.length) && (
-                  <Banner tone="warning">
-                    <Text variant="bodyMd">{t("can_only_add", { n: Math.max(0, questionLimit - questions.length), plan: PLAN_LABELS[planName] })}</Text>
-                  </Banner>
-                )}
-              </BlockStack>
-            )}
-          </BlockStack>
-        </Modal.Section>
+        <s-stack gap="base">
+          {aiLoading && (
+            <s-stack direction="inline" gap="small-200" alignItems="center">
+              <s-spinner accessibilityLabel="Generating questions" />
+              <s-stack gap="small-300">
+                <s-text type="strong">{t("ai_generating", { lang: aiLanguageLabel })}</s-text>
+                <s-text color="subdued">{t("ai_wait")}</s-text>
+              </s-stack>
+            </s-stack>
+          )}
+          {aiError && !aiLoading && (
+            <s-banner tone="critical">
+              {aiError}
+              <s-button slot="secondary-actions" variant="secondary" onClick={handleAISuggest}>Try again</s-button>
+            </s-banner>
+          )}
+          {!aiLoading && aiSuggestions.length > 0 && (
+            <s-stack gap="base">
+              <s-banner tone="success">
+                {`${t("ai_generated", { count: aiSuggestions.length, lang: aiLanguageLabel })} ${aiStoreName ? t("ai_for_store", { store: aiStoreName }) : t("ai_for_your_store")}`}
+              </s-banner>
+              <s-stack direction="inline" gap="small-200" alignItems="center" justifyContent="space-between">
+                <s-text type="strong">{t("selected_of", { sel: selectedSuggestions.length, total: aiSuggestions.length })}</s-text>
+                <s-button variant="tertiary" onClick={handleSelectAll}>
+                  {selectedSuggestions.length === aiSuggestions.length ? t("deselect_all") : t("select_all")}
+                </s-button>
+              </s-stack>
+              {aiSuggestions.map((suggestion, idx) => {
+                const type = suggestion.type || "single";
+                const opts = suggestion.type === "conditional" ? `${condLabels.yes} / ${condLabels.no}`
+                  : suggestion.type === "textBox" ? t("customer_will_type")
+                  : (suggestion.options || []).map((o) => (typeof o === "string" ? o : o.text)).join(", ");
+                return (
+                  <s-box key={idx} padding="base" borderRadius="base" border="base">
+                    <Checkbox
+                      label={suggestion.text}
+                      details={`${AI_TYPE_LABELS[type] ?? "Single choice"}${opts ? ` · ${opts}` : ""}`}
+                      checked={selectedSuggestions.includes(idx)}
+                      onChange={(on) => setSuggestionSelected(idx, on)}
+                    />
+                  </s-box>
+                );
+              })}
+              {questionLimit !== null && selectedSuggestions.length > (questionLimit - questions.length) && (
+                <s-banner tone="warning">{t("can_only_add", { n: Math.max(0, questionLimit - questions.length), plan: PLAN_LABELS[planName] })}</s-banner>
+              )}
+            </s-stack>
+          )}
+        </s-stack>
       </Modal>
-
-      {/* ── Validation Modal ── */}
-      <Modal open={showValidationModal} onClose={() => setShowValidationModal(false)} title={t("validation_error")}
-        primaryAction={{ content: t("got_it"), onAction: () => setShowValidationModal(false) }}>
-        <Modal.Section>
-          <BlockStack gap="400">
-            <Banner tone="critical">
-              <BlockStack gap="200">
-                <Text variant="bodyMd" fontWeight="bold">{t("fix_error")}</Text>
-                <Text variant="bodyMd">{validationError}</Text>
-              </BlockStack>
-            </Banner>
-            <Text variant="bodySm" tone="subdued">{t("try_again")}</Text>
-          </BlockStack>
-        </Modal.Section>
-      </Modal>
-    </Page>
+    </s-page>
   );
 }

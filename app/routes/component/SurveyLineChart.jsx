@@ -11,7 +11,7 @@ import {
     LineChart,
     Line
 } from "recharts";
-import { BlockStack, InlineStack, Pagination, Text, EmptyState } from "@shopify/polaris";
+import { Pager } from "../../components/polaris";
 
 const SurveyBarChart = ({ surveyData, language }) => {
     const [currentPage, setCurrentPage] = useState(1);
@@ -127,10 +127,8 @@ const SurveyBarChart = ({ surveyData, language }) => {
                             }
 
                             return (
-                                <BlockStack gap={300} key={question.id}>
-                                    <Text variant="headingLg" as="h5">
-                                        Q{currentPage}: {question.text}
-                                    </Text>
+                                <s-stack gap="base" key={question.id}>
+                                    <s-heading>{`Q${currentPage}: ${question.text}`}</s-heading>
                                     <ResponsiveContainer width="100%" height={400}>
                                         <LineChart
                                             data={chartData}
@@ -144,37 +142,23 @@ const SurveyBarChart = ({ surveyData, language }) => {
                                             <Line type="monotone" dataKey="count" stroke="#82ca9d" />
                                         </LineChart>
                                     </ResponsiveContainer>
-                                </BlockStack>
+                                </s-stack>
                             );
                         })}
 
                         {/* If there isn't any Survey Data */}
                         {currentQuestions.length === 0 ? (
-                            <EmptyState
-                                heading={
-                                    language === 'en'
-                                        ? 'No English Survey Found'
-                                        : language === 'fr'
-                                            ? 'No French Survey Found'
-                                            : language === 'it'
-                                                ? 'No Italian Survey Found'
-                                                : 'No Spanish Survey Found'
-                                } image="https://cdn.shopify.com/s/files/1/0262/4071/2726/files/emptystate-files.png"
-                            >
-                            </EmptyState>
+                            <s-paragraph color="subdued">{`${survey.title}: no answers to chart yet.`}</s-paragraph>
 
                         )
                             :
                             (
-                                <InlineStack align="center">
-                                    <Pagination
-                                        hasPrevious={currentPage > 1}
-                                        label={currentPage + " / " + validQuestions.length}
-                                        onPrevious={() => handlePagination(currentPage - 1)}
-                                        hasNext={currentPage < Math.ceil(validQuestions.length / questionsPerPage)}
-                                        onNext={() => handlePagination(currentPage + 1)}
-                                    />
-                                </InlineStack>
+                                <Pager
+                                    page={currentPage}
+                                    totalPages={Math.ceil(validQuestions.length / questionsPerPage)}
+                                    onPrevious={() => handlePagination(currentPage - 1)}
+                                    onNext={() => handlePagination(currentPage + 1)}
+                                />
                             )}
                     </div>
                 );

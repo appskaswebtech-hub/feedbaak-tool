@@ -6,7 +6,6 @@
 import { json }      from "@remix-run/node";
 import { useEffect } from "react";
 import { useNavigate, useLoaderData, useSearchParams } from "@remix-run/react";
-import { Page, Spinner, BlockStack, Text, Banner } from "@shopify/polaris";
 import { authenticate } from "../shopify.server";
 import { PLANS }        from "../config/plans";
 import { updateShopPlan } from "../utils/planUtils";
@@ -92,37 +91,22 @@ export default function BillingReturnPage() {
   }, [navigate, billingUrl]);
 
   return (
-    <Page>
-      <div
-        style={{
-          display:        "flex",
-          flexDirection:  "column",
-          alignItems:     "center",
-          justifyContent: "center",
-          minHeight:      "60vh",
-          gap:            "24px",
-        }}
-      >
-        <BlockStack gap="400" inlineAlign="center">
+    <s-page heading="Plans">
+      <s-section>
+        <s-stack gap="base" alignItems="center">
           {ok && plan ? (
-            <Banner tone="success" title={t("billing_return_success")}>
-              <Text>
-                {t("billing_return_now_on", { plan: plan.label ?? plan.name })}
-              </Text>
-            </Banner>
+            <s-banner tone="success" heading={t("billing_return_success")}>
+              {t("billing_return_now_on", { plan: plan.label ?? plan.name })}
+            </s-banner>
           ) : (
-            <Banner tone="warning" title={t("billing_return_fail")}>
-              <Text>
-                {t("billing_return_fail_desc")}
-              </Text>
-            </Banner>
+            <s-banner tone="warning" heading={t("billing_return_fail")}>
+              {t("billing_return_fail_desc")}
+            </s-banner>
           )}
-          <Spinner size="large" />
-          <Text tone="subdued" variant="bodySm">
-            {t("billing_return_redirect")}
-          </Text>
-        </BlockStack>
-      </div>
-    </Page>
+          <s-spinner size="large" accessibilityLabel="Redirecting" />
+          <s-text color="subdued">{t("billing_return_redirect")}</s-text>
+        </s-stack>
+      </s-section>
+    </s-page>
   );
 }
