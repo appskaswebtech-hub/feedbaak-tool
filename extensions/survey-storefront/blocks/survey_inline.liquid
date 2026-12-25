@@ -10,6 +10,7 @@
   data-country="{{ localization.country.iso_code }}"
   data-cart-total="{{ cart.total_price | divided_by: 100.0 }}"
   data-customer-email="{{ customer.email | escape }}"
+  data-currency="{{ cart.currency.iso_code }}"
   data-design-mode="{{ request.design_mode }}"
 ></div>
 

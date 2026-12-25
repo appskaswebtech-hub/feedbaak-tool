@@ -11,6 +11,7 @@ import { getT, LANG_KEY_TO_ISO } from "../utils/translations";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { SURVEY_TEMPLATES } from "../utils/surveyTemplates";
 import { TARGET_TYPES } from "../utils/surveyStatus";
+import { parseReward, sanitizeReward } from "../utils/reward";
 
 const prisma = new PrismaClient();
 
@@ -119,9 +120,26 @@ const toDateInput = (v) => {
 const getLang = (survey) =>
   survey.language ?? (survey.isFrenchVersion ? "french" : "default");
 
+// Optional scope for survey rewards: true when this shop has allowed the app to create discount codes
+async function canCreateDiscounts(scopes) {
+  try { return (await scopes.query()).granted.includes("write_discounts"); } catch (_) { return false; }
+}
+
+// Shop currency (ISO code), stored with a fixed-amount reward so customers see the right currency
+async function shopCurrency(admin) {
+  try {
+    const res = await admin.graphql(`#graphql
+      query RewardShopCurrency { shop { currencyCode } }`);
+    const body = await res.json();
+    return body?.data?.shop?.currencyCode ?? null;
+  } catch (_) {
+    return null;
+  }
+}
+
 // ─── LOADER ───────────────────────────────────────────────────
 export const loader = async ({ request }) => {
-  const { session } = await authenticate.admin(request);
+  const { session, scopes } = await authenticate.admin(request);
   const shop = session.shop;
 
   const url    = new URL(request.url);
@@ -148,12 +166,13 @@ export const loader = async ({ request }) => {
     surveys, hasReachedLimit, usedLanguages, shop, planName,
     questionLimit: rawLimit === Infinity ? null : rawLimit,
     maxSurveys: MAX_SURVEYS, editSurvey,
+    discountsAllowed: await canCreateDiscounts(scopes),
   });
 };
 
 // ─── ACTION ───────────────────────────────────────────────────
 export const action = async ({ request }) => {
-  const { session } = await authenticate.admin(request);
+  const { session, scopes, admin } = await authenticate.admin(request);
   const shop = session.shop;
 
   const formData    = await request.formData();
@@ -178,7 +197,10 @@ export const action = async ({ request }) => {
   const pageList    = (Array.isArray(pagesRaw) ? pagesRaw : []).filter((p) => validPages.includes(p));
   const pageTargets = JSON.stringify(pageList.length > 0 ? pageList : ["all"]);
   const design      = JSON.stringify(sanitizeDesign(parseJsonSafe(formData.get("design"), {})));
-  const surveyExtras = { isActive, startsAt, endsAt, targetType, targetValue, placement, pageTargets, design };
+  const rewardData  = sanitizeReward(parseJsonSafe(formData.get("reward"), {}));
+  if (rewardData.enabled && rewardData.type === "fixed") rewardData.currency = (await shopCurrency(admin)) ?? rewardData.currency;
+  const reward      = JSON.stringify(rewardData);
+  const surveyExtras = { isActive, startsAt, endsAt, targetType, targetValue, placement, pageTargets, design, reward };
 
   const isFrenchVersion = language === "french";
   const condLabels = CONDITIONAL_LABELS[language] ?? CONDITIONAL_LABELS.default;
@@ -212,6 +234,12 @@ export const action = async ({ request }) => {
 
   if (startsAt && endsAt && endsAt < startsAt)
     return json({ error: "The end date must be after the start date." }, { status: 400 });
+
+  if (rewardData.enabled && !(rewardData.value > 0))
+    return json({ error: "Enter a reward amount greater than 0, or turn the reward off." }, { status: 400 });
+  // Never promise customers a reward the app can't create
+  if (rewardData.enabled && !(await canCreateDiscounts(scopes)))
+    return json({ error: "Allow the app to create discount codes (in the Reward section), or turn the reward off." }, { status: 400 });
 
   try {
     if (!surveyId) {
@@ -289,7 +317,7 @@ const AI_TYPE_LABELS = { single: "Single choice", multiChoice: "Multiple choice"
 export default function CreateSurvey() {
   const {
     usedLanguages,
-    shop, planName, questionLimit, editSurvey,
+    shop, planName, questionLimit, editSurvey, discountsAllowed: discountsAllowedAtLoad,
   } = useLoaderData();
   const actionData = useActionData();
   const navigate   = useNavigate();
@@ -331,6 +359,30 @@ export default function CreateSurvey() {
   const [design, setDesign]               = useState(sanitizeDesign(parseJsonSafe(editSurvey?.design, DEFAULT_DESIGN)));
   const updateDesign = (patch) => setDesign((prev) => ({ ...prev, ...patch }));
   const showsOnStorefront = placement === "storefront" || placement === "both";
+
+  // ── Reward (discount code when the survey is finished) ──
+  const [reward, setReward] = useState(() => {
+    const r = parseReward(editSurvey?.reward);
+    return { ...r, value: String(r.value), days: String(r.days) }; // number fields hold strings
+  });
+  const updateReward = (patch) => setReward((prev) => ({ ...prev, ...patch }));
+  const [discountsAllowed, setDiscountsAllowed] = useState(!!discountsAllowedAtLoad);
+  const [scopeRequesting, setScopeRequesting]   = useState(false);
+  const [scopeError, setScopeError]             = useState("");
+  const allowDiscounts = async () => {
+    setScopeRequesting(true);
+    setScopeError("");
+    try {
+      const response = await shopifyBridge.scopes.request(["write_discounts"]);
+      if (response?.result === "granted-all") setDiscountsAllowed(true);
+      else setScopeError("Permission was not given. Rewards need it to create discount codes.");
+    } catch (e) {
+      console.error("Scope request failed:", e);
+      setScopeError("Could not ask for permission. Reload the page and try again.");
+    } finally {
+      setScopeRequesting(false);
+    }
+  };
   const togglePage = (value) => setPageTargets((prev) => {
     if (value === "all") return ["all"];
     const without = prev.filter((p) => p !== "all" && p !== value);
@@ -512,6 +564,12 @@ export default function CreateSurvey() {
       return err("Enter a minimum order amount greater than 0.");
     if (startsAt && endsAt && endsAt < startsAt)
       return err("The end date must be after the start date.");
+    if (reward.enabled && !(Number(reward.value) > 0))
+      return err("Enter a reward amount greater than 0, or turn the reward off.");
+    if (reward.enabled && reward.type === "percentage" && Number(reward.value) > 100)
+      return err("A percentage reward can be at most 100%.");
+    if (reward.enabled && !discountsAllowed)
+      return err("Click \"Allow discount codes\" in the Reward section first, or turn the reward off.");
     return true;
   };
 
@@ -538,6 +596,7 @@ export default function CreateSurvey() {
     fd.append("placement", placement);
     fd.append("pageTargets", JSON.stringify(pageTargets));
     fd.append("design", JSON.stringify(design));
+    fd.append("reward", JSON.stringify(reward));
     submit(fd, { method: "post" });
   };
 
@@ -899,6 +958,74 @@ export default function CreateSurvey() {
 
           {targetType === "min_total" && (
             <NumberField label="Minimum order total" value={minTotal} onChange={setMinTotal} min={0} details="In your store currency. Orders at or above this amount see the survey." disabled={isSubmitting} />
+          )}
+        </s-stack>
+      </s-section>
+
+      {/* ── Reward ── */}
+      <s-section heading="Reward">
+        <s-stack gap="base">
+          <Switch
+            label="Give a discount code when a customer finishes the survey"
+            details="A thank-you for their time. It usually gets you more answers."
+            checked={reward.enabled}
+            onChange={(on) => updateReward({ enabled: on })}
+            disabled={isSubmitting}
+          />
+
+          {reward.enabled && !discountsAllowed && (
+            <s-banner tone="warning" heading="Allow the app to create discount codes">
+              Rewards need permission to create discount codes in your store. Nothing else changes.
+              <s-button slot="secondary-actions" loading={bool(scopeRequesting)} disabled={bool(isSubmitting)} onClick={allowDiscounts}>
+                Allow discount codes
+              </s-button>
+            </s-banner>
+          )}
+          {scopeError && <s-banner tone="critical">{scopeError}</s-banner>}
+
+          {reward.enabled && (
+            <>
+              <s-grid gridTemplateColumns="1fr 1fr" gap="base">
+                <Select
+                  label="Discount type"
+                  options={[{ label: "Percentage off", value: "percentage" }, { label: "Fixed amount off", value: "fixed" }]}
+                  value={reward.type}
+                  onChange={(v) => updateReward({ type: v })}
+                  disabled={isSubmitting}
+                />
+                <NumberField
+                  label={reward.type === "percentage" ? "Percentage off" : "Amount off (store currency)"}
+                  value={reward.value}
+                  onChange={(v) => updateReward({ value: v })}
+                  min={0}
+                  max={reward.type === "percentage" ? 100 : undefined}
+                  suffix={reward.type === "percentage" ? "%" : undefined}
+                  disabled={isSubmitting}
+                />
+                <NumberField
+                  label="Code is valid for (days)"
+                  value={reward.days}
+                  onChange={(v) => updateReward({ days: v })}
+                  min={1}
+                  max={365}
+                  disabled={isSubmitting}
+                />
+                <TextField
+                  label="Code prefix"
+                  value={reward.prefix}
+                  onChange={(v) => updateReward({ prefix: v.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12) })}
+                  details={`Codes look like ${reward.prefix ? `${reward.prefix}-` : ""}7KQ2M9XA`}
+                  autocomplete="off"
+                  disabled={isSubmitting}
+                />
+              </s-grid>
+              <s-unordered-list>
+                <s-list-item>Each code works once, on the whole order, and does not combine with other discounts.</s-list-item>
+                <s-list-item>Thank-you page: every order gets one code.</s-list-item>
+                <s-list-item>Storefront: only logged-in customers get a code, and it works only for their account.</s-list-item>
+                <s-list-item>Codes appear in Shopify admin under Discounts, named "Survey reward".</s-list-item>
+              </s-unordered-list>
+            </>
           )}
         </s-stack>
       </s-section>

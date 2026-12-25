@@ -13,6 +13,7 @@ include_config_on_deploy = true
 
 [access_scopes]
 scopes = "read_products,read_orders"
+optional_scopes = [ "write_discounts" ]
 
 [auth]
 redirect_urls = [

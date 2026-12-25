@@ -16,7 +16,23 @@
     npsLow: '0 = Not likely',
     npsHigh: '10 = Very likely',
     editorHint: 'The survey will appear here when an active storefront survey matches this page.',
+    rewardTeaser: 'Finish this survey and get {amount} off your next order',
+    rewardTitle: 'Your reward: {amount} off',
+    rewardText: 'Use this code at checkout:',
+    rewardExpiry: 'Valid for one order.',
+    rewardLogin: 'Log in to your account before answering to get your {amount} reward.',
+    rewardLoginLink: 'Log in',
+    copy: 'Copy',
+    copied: 'Copied',
   };
+
+  /** "10%" or the fixed amount in the store's currency */
+  function rewardAmount(reward, currency) {
+    if (!reward) return '';
+    if (reward.type === 'percentage') return reward.value + '%';
+    try { return new Intl.NumberFormat(document.documentElement.lang || undefined, { style: 'currency', currency: currency }).format(reward.value); }
+    catch (e) { return String(reward.value); }
+  }
 
   var PAGE_MAP = { index: 'home', product: 'product', collection: 'collection', cart: 'cart', page: 'page', blog: 'blog', article: 'blog' };
   var WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -122,8 +138,12 @@
     var questions = survey.questions || [];
     if (questions.length === 0) return;
 
-    var state = { idx: 0, answers: [], selected: [], text: '', done: false };
+    var state = { idx: 0, answers: [], selected: [], text: '', done: false, rewardCode: '', rewardLogin: false };
     var customerEmail = root.getAttribute('data-customer-email') || '';
+    // The discount is created in the shop currency; the cart currency is only a fallback for older settings
+    var currency = (survey.reward && survey.reward.currency) || root.getAttribute('data-currency') || 'USD';
+    var amount = rewardAmount(survey.reward, currency);
+    var queue = Promise.resolve(); // saves run one after another, so the server never sees two at once
 
     // ── container ──
     var card = el('div', 'ft-survey ft-survey--' + (design.layout === 'flat' ? 'flat' : 'card'));
@@ -153,19 +173,25 @@
       }
     }
 
-    function save() {
+    function save(complete) {
       var payload = {
+        complete: complete === true,
         surveyId: survey.id,
         visitorId: visitorId(),
         email: customerEmail,
         pageUrl: window.location.pathname,
         answers: state.answers.filter(Boolean),
       };
-      fetch(proxy + '/submit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      }).catch(function () { /* ignore */ });
+      var send = function () {
+        return fetch(proxy + '/submit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(payload),
+        }).then(function (r) { return r.ok ? r.json() : {}; });
+      };
+      var result = queue.then(send, send);
+      queue = result.catch(function () { /* ignore */ });
+      return result;
     }
 
     function record(answerText) {
@@ -178,7 +204,13 @@
       state.done = true;
       lsSet('ft_survey_' + survey.id + '_done', '1');
       render();
-      if (mode === 'popup') setTimeout(function () { if (wrap) wrap.classList.remove('ft-open'); }, 3500);
+      save(true).then(function (data) {
+        if (data && data.discountCode) state.rewardCode = String(data.discountCode);
+        else if (data && data.rewardNeedsLogin) state.rewardLogin = true;
+        render();
+      }).catch(function () { /* ignore */ });
+      // Pop-ups close on their own, unless there is a reward code to copy
+      if (mode === 'popup' && !survey.reward) setTimeout(function () { if (wrap) wrap.classList.remove('ft-open'); }, 3500);
     }
 
     function goTo(step) {
@@ -214,6 +246,35 @@
         thanks.appendChild(el('strong', null, TEXT.thanksTitle));
         thanks.appendChild(el('span', null, TEXT.thanksText));
         host.appendChild(thanks);
+        if (state.rewardCode) {
+          var box = el('div', 'ft-reward');
+          box.appendChild(el('strong', null, TEXT.rewardTitle.replace('{amount}', amount)));
+          box.appendChild(el('span', null, TEXT.rewardText));
+          var row = el('div', 'ft-reward-row');
+          row.appendChild(el('code', 'ft-reward-code', state.rewardCode));
+          var copyBtn = el('button', 'ft-btn ft-btn--small', TEXT.copy);
+          copyBtn.type = 'button';
+          copyBtn.addEventListener('click', function () {
+            try { navigator.clipboard.writeText(state.rewardCode).then(function () { copyBtn.textContent = TEXT.copied; }); } catch (e) { /* ignore */ }
+          });
+          row.appendChild(copyBtn);
+          box.appendChild(row);
+          box.appendChild(el('small', null, TEXT.rewardExpiry));
+          host.appendChild(box);
+        } else if (state.rewardLogin) {
+          var login = el('div', 'ft-reward');
+          login.appendChild(el('span', null, TEXT.rewardLogin.replace('{amount}', amount)));
+          var link = el('a', 'ft-reward-link', TEXT.rewardLoginLink);
+          link.href = '/account/login';
+          login.appendChild(link);
+          host.appendChild(login);
+        }
+        if (mode === 'popup') {
+          var closeDone = el('button', 'ft-close', TEXT.close);
+          closeDone.type = 'button';
+          closeDone.addEventListener('click', function () { if (wrap) wrap.classList.remove('ft-open'); });
+          host.appendChild(closeDone);
+        }
         return;
       }
 
@@ -235,6 +296,18 @@
       bar.style.width = Math.round(((state.idx + 1) / questions.length) * 100) + '%';
       progress.appendChild(bar);
       host.appendChild(progress);
+      if (survey.reward && state.idx === 0) {
+        if (customerEmail) {
+          host.appendChild(el('p', 'ft-reward-teaser', TEXT.rewardTeaser.replace('{amount}', amount)));
+        } else {
+          // Codes are only for logged-in customers: say so before the visitor answers, not after
+          var teaser = el('p', 'ft-reward-teaser', TEXT.rewardLogin.replace('{amount}', amount) + ' ');
+          var loginLink = el('a', 'ft-reward-link', TEXT.rewardLoginLink);
+          loginLink.href = '/account/login';
+          teaser.appendChild(loginLink);
+          host.appendChild(teaser);
+        }
+      }
 
       host.appendChild(el('p', 'ft-question', q.text));
 

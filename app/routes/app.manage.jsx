@@ -350,6 +350,12 @@ export default function Manage() {
               </s-query-container>
             </s-box>
 
+            {selectedFeedback.discountCode && (
+              <s-banner tone="success" heading="Reward code given">
+                {`This customer got the discount code ${selectedFeedback.discountCode} for finishing the survey.`}
+              </s-banner>
+            )}
+
             <s-heading>{t("fb_responses_title")}</s-heading>
             {selectedAnswers.length === 0 ? (
               <s-paragraph color="subdued">{t("fb_no_responses")}</s-paragraph>

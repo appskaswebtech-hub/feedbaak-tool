@@ -1,4 +1,7 @@
 import { PrismaClient } from "@prisma/client";
+import { createRewardCode, orderBelongsToShop } from "../utils/reward.server";
+import { parseReward, rewardIsLive } from "../utils/reward";
+import { authenticate } from "../shopify.server";
 
 const prisma = new PrismaClient();
 
@@ -20,6 +23,25 @@ export async function OPTIONS() {
 }
 
 /**
+ * Shop domain from a checkout session token (sent by the thank-you extension with the final submit),
+ * or null when the token is missing or invalid. The token is signed with the app secret, so this proves
+ * the request comes from a real checkout of that shop. Only the reward code depends on it.
+ */
+async function verifiedCheckoutShop(request, token) {
+  if (!token) return null;
+  try {
+    const authRequest = new Request(request.url, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}`, "User-Agent": request.headers.get("user-agent") || "" },
+    });
+    const { sessionToken } = await authenticate.public.checkout(authRequest);
+    return new URL(String(sessionToken?.dest ?? "")).hostname || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
  * Handle ALL GET requests with query parameters
  * Multi-tenant version - requires 'shop' parameter
  * 
@@ -37,10 +59,12 @@ export async function loader({ request }) {
   const url = new URL(request.url);
   const shop = url.searchParams.get("shop"); // REQUIRED for multi-tenancy
   const shopDomain = url.searchParams.get("shopDomain");
-  const email = url.searchParams.get("email");
+  const email = (url.searchParams.get("email") || "").trim() || "Guest"; // buyer email is not always available
   const surveyTitle = url.searchParams.get("surveyTitle");
   const orderId = url.searchParams.get("orderId");
   const answersString = url.searchParams.get("answers");
+  const complete = url.searchParams.get("complete") === "1"; // last submit of the survey
+  const token = url.searchParams.get("token") || ""; // checkout session token, sent with the last submit only
 
   // Validate shop parameter (CRITICAL for multi-tenancy)
   if (!shop) {
@@ -65,14 +89,8 @@ export async function loader({ request }) {
   if (email && surveyTitle && orderId && answersString) {
     try {
       const answers = JSON.parse(answersString);
-      console.log("Received data from query params:", { 
-        shop, 
-        shopDomain, 
-        email, 
-        surveyTitle, 
-        orderId, 
-        answers 
-      });
+      // Customer data (email, answers) is not logged: Shopify protected customer data rules
+      console.log("Survey response received:", { shop, orderId, answers: Array.isArray(answers) ? answers.length : 0, complete });
 
       // Filter out null/undefined values and invalid answers
       const validAnswers = answers.filter(answer => 
@@ -81,8 +99,6 @@ export async function loader({ request }) {
         answer.questionTitle && 
         answer.questionTitle.trim() !== ''
       );
-      
-      console.log("Valid answers after filtering:", validAnswers);
 
       // Check if record already exists for THIS SHOP
       const existingRecord = await prisma.apiProxyData.findFirst({
@@ -91,7 +107,6 @@ export async function loader({ request }) {
           shop: shop, // Multi-tenant filter
         },
       });
-      console.log("existingRecord=", existingRecord);
 
       // Validate that survey exists in THIS SHOP's database
       const survey = await prisma.survey.findFirst({
@@ -126,14 +141,15 @@ export async function loader({ request }) {
       for (const answer of validAnswers) {
         const question = survey.questions.find(q => q.text === answer.questionTitle);
         if (!question) {
-          console.log(`⚠️ Question "${answer.questionTitle}" not found in shop's survey`);
+          console.log(`⚠️ An answered question is not in the current version of survey ${survey.id} (shop: ${shop})`);
           // Just log warning, don't throw error
         }
       }
 
       // Update or create the record with shop association
+      let record;
       if (existingRecord) {
-        await prisma.apiProxyData.update({
+        record = await prisma.apiProxyData.update({
           where: { id: existingRecord.id },
           data: {
             email: email,
@@ -144,7 +160,7 @@ export async function loader({ request }) {
         });
         console.log("✅ Updated existing record for orderId:", orderId, "shop:", shop);
       } else {
-        await prisma.apiProxyData.create({
+        record = await prisma.apiProxyData.create({
           data: {
             shop: shop, // CRITICAL: Associate with shop for multi-tenancy
             shopDomain: shopDomain,
@@ -157,10 +173,33 @@ export async function loader({ request }) {
         console.log("✅ Created new record for orderId:", orderId, "shop:", shop);
       }
 
+      // Survey finished: hand out the reward code. One per order, only from a verified checkout of this shop,
+      // and only for this shop's real orders.
+      let discountCode = record?.discountCode ?? null;
+      if (complete && !discountCode && validAnswers.length > 0 && rewardIsLive(parseReward(survey.reward))) {
+        const tokenShop = await verifiedCheckoutShop(request, token);
+        if (tokenShop !== shop) {
+          console.warn("[reward] no code: checkout session token missing or for another shop", { shop });
+        } else if (!(await orderBelongsToShop(shop, orderId))) {
+          console.warn("[reward] no code: order not found for shop", { shop, orderId });
+        } else {
+          discountCode = await createRewardCode({ shop, survey });
+          // Save only if no other request stored a code for this response in the meantime
+          if (discountCode) {
+            const saved = await prisma.apiProxyData.updateMany({ where: { id: record.id, discountCode: null }, data: { discountCode } });
+            if (saved.count === 0) {
+              const current = await prisma.apiProxyData.findUnique({ where: { id: record.id }, select: { discountCode: true } });
+              discountCode = current?.discountCode ?? discountCode;
+            }
+          }
+        }
+      }
+
       return new Response(
         JSON.stringify({
           message: "Success",
           shop: shop,
+          discountCode,
           receivedData: { 
             shop,
             shopDomain, 
@@ -238,9 +277,10 @@ export async function action({ request }) {
 
   try {
     const data = await request.json();
-    const { shop, shopDomain, email, surveyTitle, orderId, answers } = data;
+    const { shop, shopDomain, surveyTitle, orderId, answers } = data;
+    const email = String(data.email ?? "").trim() || "Guest"; // buyer email is not always available
 
-    console.log("Received POST data:", data);
+    console.log("Survey response received (POST):", { shop, orderId, answers: Array.isArray(answers) ? answers.length : 0 });
 
     // Validate shop parameter (CRITICAL for multi-tenancy)
     if (!shop) {
@@ -285,8 +325,6 @@ export async function action({ request }) {
       answer.questionTitle && 
       answer.questionTitle.trim() !== ''
     );
-    
-    console.log("Valid answers after filtering:", validAnswers);
 
     // Check if record already exists for THIS SHOP
     const existingRecord = await prisma.apiProxyData.findFirst({
