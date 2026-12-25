@@ -7,6 +7,7 @@ import SurveyLineChart from './component/SurveyLineChart';
 import SurveyBarChart from './component/SurveyBarChart';
 import SurveyPaiChart from './component/SurveyPaiChart';
 import { authenticate } from '../shopify.server';
+import { getShopDomain } from '../utils/shopDomain.server';
 import { Modal, DateField } from '../components/polaris';
 
 const prisma = new PrismaClient();
@@ -15,29 +16,12 @@ const prisma = new PrismaClient();
  * Loader function with multi-tenancy support
  */
 export const loader = async ({ request }) => {
+    // Get shop from session for multi-tenancy (outside try/catch so auth responses reach Remix)
+    const { session, admin } = await authenticate.admin(request);
+    const shop = session.shop;
     try {
-        // Get shop from session for multi-tenancy
-        const { session, admin } = await authenticate.admin(request);
-        const shop = session.shop;
-
-        // Fetch shop domain from GraphQL
-        const response = await admin.graphql(
-            `#graphql
-            query {
-                shop {
-                    url
-                }
-            }`,
-        );
-
-        const data = await response.json();
-        
-        if (!data.data?.shop?.url) {
-            throw new Error("Unable to fetch shop information");
-        }
-
-        const url = data.data.shop.url;
-        const shopDomain = url.replace("https://", "");
+        // Shop domain for display (best effort)
+        const shopDomain = await getShopDomain(admin, shop);
 
         // Fetch feedbacks filtered by shop (multi-tenancy)
         const feedbacks = await prisma.apiProxyData.findMany({
@@ -71,7 +55,7 @@ export const loader = async ({ request }) => {
         return json({ 
             feedbacks: [], 
             surveyData: [],
-            shop: null,
+            shop,
             shopDomain: null,
             success: false,
             error: error.message 

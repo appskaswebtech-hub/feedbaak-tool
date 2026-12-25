@@ -5,6 +5,7 @@ import { useState, useMemo, useCallback, useEffect } from "react";
 import { PrismaClient } from "@prisma/client";
 import * as XLSX from "xlsx";
 import { authenticate } from "../shopify.server";
+import { getShopDomain } from "../utils/shopDomain.server";
 import { getT, LANG_KEY_TO_ISO } from "../utils/translations";
 import { bool, Modal, MetricCard, Pager, SearchField, Select, DateField } from "../components/polaris";
 
@@ -12,21 +13,17 @@ const prisma = new PrismaClient();
 const ITEMS_PER_PAGE = 10;
 
 export const loader = async ({ request }) => {
+  // Outside try/catch: auth redirects/responses thrown here must reach Remix
+  const { session, admin } = await authenticate.admin(request);
+  const shop = session.shop;
   try {
-    const { session, admin } = await authenticate.admin(request);
-    const shop = session.shop;
-    const response = await admin.graphql(`#graphql
-        query { shop { url } }`);
-    const data = await response.json();
-    if (!data.data?.shop?.url) throw new Error("Unable to fetch shop information");
-    const url = data.data.shop.url;
-    const shopDomain = url.replace("https://", "");
+    const shopDomain = await getShopDomain(admin, shop);
     const feedbacks = await prisma.apiProxyData.findMany({ where: { shop }, orderBy: { createdAt: "desc" } });
     const surveyData = await prisma.survey.findMany({ where: { shop }, include: { questions: true } });
     return json({ feedbacks, surveyData, shop, shopDomain, success: true });
   } catch (error) {
     console.error("Loader error:", error);
-    return json({ feedbacks: [], surveyData: [], shop: null, shopDomain: null, success: false, error: error.message }, { status: 500 });
+    return json({ feedbacks: [], surveyData: [], shop, shopDomain: null, success: false, error: error.message }, { status: 500 });
   }
 };
 
