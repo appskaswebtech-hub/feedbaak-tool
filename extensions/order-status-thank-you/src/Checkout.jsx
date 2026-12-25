@@ -24,6 +24,8 @@ const TXT = {
   rewardTitle: 'Your reward: {amount} off',
   rewardText: 'Use this code on your next order:',
   rewardExpiry: 'Valid for one order.',
+  copyCode: 'Copy code',
+  copied: 'Copied',
 };
 
 /** "10%" or the fixed amount in the shop currency the discount is created in */
@@ -76,6 +78,7 @@ function ProductReview() {
   const [done, setDone] = useState(false);
   const [alreadyReviewed, setAlreadyReviewed] = useState(false);
   const [reward, setReward] = useState(null); // { code, type, value } once the survey is finished
+  const [copied, setCopied] = useState(false);
   const saveQueue = useRef(Promise.resolve()); // saves run one after another, so the server never sees two at once
 
   // Skip the form if this buyer already answered for this order
@@ -177,7 +180,13 @@ function ProductReview() {
       <s-stack direction="block" gap="small">
         <s-heading>{TXT.rewardTitle.replace('{amount}', rewardAmount(reward))}</s-heading>
         <s-text>{TXT.rewardText}</s-text>
-        <s-text type="strong">{reward.code}</s-text>
+        <s-stack direction="inline" gap="base" alignItems="center">
+          <s-text type="strong">{reward.code}</s-text>
+          <s-clipboard-item id="survey-reward-code" text={reward.code} onCopy={() => setCopied(true)} />
+          <s-button variant="secondary" commandFor="survey-reward-code" command="--copy">
+            {copied ? TXT.copied : TXT.copyCode}
+          </s-button>
+        </s-stack>
         <s-text color="subdued">{TXT.rewardExpiry}</s-text>
       </s-stack>
     </s-box>

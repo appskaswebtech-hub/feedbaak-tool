@@ -35,8 +35,11 @@ async function verifiedCheckoutShop(request, token) {
       headers: { Authorization: `Bearer ${token}`, "User-Agent": request.headers.get("user-agent") || "" },
     });
     const { sessionToken } = await authenticate.public.checkout(authRequest);
-    return new URL(String(sessionToken?.dest ?? "")).hostname || null;
-  } catch (_) {
+    // dest is the shop domain, with or without "https://"; iss is "https://<shop>/admin"
+    const host = (value) => String(value ?? "").trim().replace(/^https?:\/\//i, "").split("/")[0].toLowerCase();
+    return { dest: host(sessionToken?.dest), iss: host(sessionToken?.iss) };
+  } catch (error) {
+    console.warn("[reward] checkout session token rejected:", error instanceof Response ? error.status : error?.message);
     return null;
   }
 }
@@ -178,8 +181,9 @@ export async function loader({ request }) {
       let discountCode = record?.discountCode ?? null;
       if (complete && !discountCode && validAnswers.length > 0 && rewardIsLive(parseReward(survey.reward))) {
         const tokenShop = await verifiedCheckoutShop(request, token);
-        if (tokenShop !== shop) {
-          console.warn("[reward] no code: checkout session token missing or for another shop", { shop });
+        const shopHost = String(shop).toLowerCase();
+        if (!tokenShop || (tokenShop.dest !== shopHost && tokenShop.iss !== shopHost)) {
+          console.warn("[reward] no code: checkout session token missing or for another shop", { shop, hasToken: Boolean(token), tokenShop });
         } else if (!(await orderBelongsToShop(shop, orderId))) {
           console.warn("[reward] no code: order not found for shop", { shop, orderId });
         } else {
