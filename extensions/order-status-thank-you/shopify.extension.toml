@@ -7,16 +7,10 @@ type = "ui_extension"
 name = "order-status-thank-you"
 handle = "order-status-thank-you"
 
-  [extensions.settings]
-    [[extensions.settings.fields]]
-    key = "app_url"
-    type = "single_line_text_field"
-    name = "App URL (testing only)"
-    description = "Leave empty on a live store. For local testing, paste your dev tunnel URL, for example https://example.trycloudflare.com"
-
-    [extensions.capabilities]
-     api_access = true
-     network_access = true
+  # The app URL comes from the build (see src/Checkout.jsx): no block setting is needed.
+  [extensions.capabilities]
+  api_access = true
+  network_access = true
 
 [[extensions.targeting]]
 target = "purchase.thank-you.block.render"

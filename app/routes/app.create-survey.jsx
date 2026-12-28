@@ -12,6 +12,8 @@ import { useAppBridge } from "@shopify/app-bridge-react";
 import { SURVEY_TEMPLATES } from "../utils/surveyTemplates";
 import { TARGET_TYPES } from "../utils/surveyStatus";
 import { parseReward, sanitizeReward } from "../utils/reward";
+import { sanitizeCheckoutStyle } from "../utils/checkoutStyle";
+import CheckoutStyleEditor from "../components/CheckoutStyleEditor";
 
 const prisma = new PrismaClient();
 
@@ -86,6 +88,8 @@ const sanitizeDesign = (raw) => {
     trigger: pick(d.trigger, ["immediate", "delay", "scroll", "exit"], "delay"),
     triggerValue: num(d.triggerValue, 0, 600, 5),
     frequency: pick(d.frequency, ["always", "session", "week"], "week"),
+    // Thank-you page form: style and texts (see utils/checkoutStyle.js)
+    checkout: sanitizeCheckoutStyle(d.checkout),
   };
 };
 
@@ -359,6 +363,7 @@ export default function CreateSurvey() {
   const [design, setDesign]               = useState(sanitizeDesign(parseJsonSafe(editSurvey?.design, DEFAULT_DESIGN)));
   const updateDesign = (patch) => setDesign((prev) => ({ ...prev, ...patch }));
   const showsOnStorefront = placement === "storefront" || placement === "both";
+  const showsOnThankYou   = placement === "thankyou" || placement === "both";
 
   // ── Reward (discount code when the survey is finished) ──
   const [reward, setReward] = useState(() => {
@@ -920,6 +925,17 @@ export default function CreateSurvey() {
             </s-grid>
           </s-query-container>
         </s-section>
+      )}
+
+      {/* ── Thank-you page design ── */}
+      {showsOnThankYou && (
+        <CheckoutStyleEditor
+          value={design.checkout}
+          onChange={(patch) => setDesign((prev) => ({ ...prev, checkout: { ...prev.checkout, ...patch } }))}
+          disabled={isSubmitting}
+          sampleQuestion={questions[0]}
+          reward={reward.enabled ? reward : null}
+        />
       )}
 
       {/* ── Who sees this survey ── */}

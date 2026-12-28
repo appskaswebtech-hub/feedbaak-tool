@@ -1,32 +1,28 @@
 import '@shopify/ui-extensions/preact';
 import { render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { sanitizeCheckoutStyle } from './style.js';
 
-// The live app. For local testing, paste your dev tunnel URL into this block's "App URL" setting
-// in the checkout editor instead of editing code.
+// The live app. Live builds always use it.
 const PRODUCTION_URL = 'https://quiz.kaswebtechsolutions.com';
 
-// Texts shown in the form
-const TXT = {
-  thanksTitle: 'Thanks for your feedback!',
-  thanksText: 'Your response has been submitted',
-  loading: 'Loading...',
-  question: 'Question {n} of {total}',
-  enterSomething: 'Enter something',
-  enterResponse: 'Enter your response',
-  save: 'SAVE',
-  submit: 'SUBMIT',
-  ratingLow: '1 = Poor',
-  ratingHigh: '5 = Excellent',
-  npsLow: '0 = Not likely',
-  npsHigh: '10 = Very likely',
-  rewardTeaser: 'Finish this survey and get {amount} off your next order',
-  rewardTitle: 'Your reward: {amount} off',
-  rewardText: 'Use this code on your next order:',
-  rewardExpiry: 'Valid for one order.',
-  copyCode: 'Copy code',
-  copied: 'Copied',
-};
+// `shopify app dev` builds this extension with NODE_ENV=development and APP_URL set to the dev tunnel;
+// `shopify app deploy` builds it with NODE_ENV=production and no APP_URL. Both values are replaced at
+// build time, so a deployed extension can only ever talk to PRODUCTION_URL, and local testing needs
+// no setting in the checkout editor.
+function appUrl() {
+  let mode = 'production';
+  let devUrl = '';
+  try { mode = process.env.NODE_ENV; } catch (_) { /* not replaced at build time */ }
+  try { devUrl = process.env.APP_URL; } catch (_) { /* only provided by shopify app dev */ }
+  if (mode === 'development' && typeof devUrl === 'string' && /^https:\/\/[^/\s]+/.test(devUrl)) {
+    return devUrl.replace(/\/+$/, '');
+  }
+  return PRODUCTION_URL;
+}
+const API_BASE_URL = appUrl();
+
+const TONES = ['info', 'success', 'warning', 'critical'];
 
 /** "10%" or the fixed amount in the shop currency the discount is created in */
 function rewardAmount(reward) {
@@ -37,6 +33,38 @@ function rewardAmount(reward) {
     return `${reward.value} ${reward.currency}`;
   }
   try { return shopify.i18n.formatCurrency(reward.value); } catch (_) { return String(reward.value); }
+}
+
+/** Replaces {name} placeholders */
+const fill = (text, values) => String(text ?? '').replace(/\{(\w+)\}/g, (m, k) => (values[k] !== undefined ? String(values[k]) : m));
+
+/**
+ * A text in the style the merchant picked. Checkout components only allow these looks and the
+ * checkout's own tones (no CSS), on every plan. Returns null for an empty text.
+ */
+function styledText(text, look, color, align) {
+  if (text === undefined || text === null || String(text).trim() === '') return null;
+  let node;
+  if (look === 'heading') {
+    node = <s-heading>{text}</s-heading>;
+  } else {
+    const props = {};
+    if (color === 'subdued') props.color = 'subdued';
+    else if (TONES.includes(color)) props.tone = color;
+    if (look === 'bold') props.type = 'strong';
+    else if (look === 'small') props.type = 'small';
+    else if (look === 'italic') props.type = 'emphasis';
+    node = <s-text {...props}>{text}</s-text>;
+  }
+  return align === 'center' ? <s-stack alignItems="center">{node}</s-stack> : node;
+}
+
+/** s-box properties of the survey card */
+function cardProps(st) {
+  const props = { padding: st.padding, borderRadius: st.radius };
+  props.border = st.border === 'none' ? 'none' : st.borderStyle === 'solid' ? st.border : `${st.border} base ${st.borderStyle}`;
+  if (st.background !== 'auto') props.background = st.background;
+  return props;
 }
 
 export default async () => {
@@ -66,7 +94,6 @@ function ProductReview() {
   const orderId = String(shopify.orderConfirmation?.value?.order?.id ?? '').match(/\d+/g)?.pop() ?? '';
   const userEmail = shopify.buyerIdentity?.email?.value;
   const shop = String(shopify.shop?.myshopifyDomain || shopify.shop?.storefrontUrl || '').replace(/^https?:\/\//, '');
-  const API_BASE_URL = String(shopify.settings?.value?.app_url ?? '').trim().replace(/\/+$/, '') || PRODUCTION_URL;
 
   const [survey, setSurvey] = useState(null);
   const [loadError, setLoadError] = useState(false);
@@ -80,6 +107,9 @@ function ProductReview() {
   const [reward, setReward] = useState(null); // { code, type, value } once the survey is finished
   const [copied, setCopied] = useState(false);
   const saveQueue = useRef(Promise.resolve()); // saves run one after another, so the server never sees two at once
+
+  // Design and texts chosen by the merchant (defaults = the original look)
+  const st = sanitizeCheckoutStyle(survey?.design?.checkout);
 
   // Skip the form if this buyer already answered for this order
   useEffect(() => {
@@ -176,18 +206,18 @@ function ProductReview() {
   }
 
   const rewardBox = reward ? (
-    <s-box border="base" padding="base" borderRadius="base" background="subdued">
+    <s-box border="base" padding="base" borderRadius="base" {...(st.rewardBackground !== 'auto' ? { background: st.rewardBackground } : {})}>
       <s-stack direction="block" gap="small">
-        <s-heading>{TXT.rewardTitle.replace('{amount}', rewardAmount(reward))}</s-heading>
-        <s-text>{TXT.rewardText}</s-text>
+        <s-heading>{fill(st.rewardTitle, { amount: rewardAmount(reward) })}</s-heading>
+        <s-text>{st.rewardText}</s-text>
         <s-stack direction="inline" gap="base" alignItems="center">
           <s-text type="strong">{reward.code}</s-text>
           <s-clipboard-item id="survey-reward-code" text={reward.code} onCopy={() => setCopied(true)} />
           <s-button variant="secondary" commandFor="survey-reward-code" command="--copy">
-            {copied ? TXT.copied : TXT.copyCode}
+            {copied ? st.copiedText : st.copyText}
           </s-button>
         </s-stack>
-        <s-text color="subdued">{TXT.rewardExpiry}</s-text>
+        <s-text color="subdued">{st.rewardNote}</s-text>
       </s-stack>
     </s-box>
   ) : null;
@@ -196,11 +226,11 @@ function ProductReview() {
 
   if (done) {
     return (
-      <s-box border="base" padding="base" borderRadius="base">
-        <s-stack direction="block" gap="base">
+      <s-box {...cardProps(st)}>
+        <s-stack direction="block" gap={st.spacing}>
           <s-stack direction="block" gap="small">
-            <s-heading>{TXT.thanksTitle}</s-heading>
-            <s-text>{TXT.thanksText}</s-text>
+            {styledText(st.thanksTitle, st.thanksTitleLook, st.thanksTitleColor, st.align)}
+            {styledText(st.thanksText, st.thanksTextLook, st.thanksTextColor, st.align)}
           </s-stack>
           {rewardBox}
         </s-stack>
@@ -213,7 +243,7 @@ function ProductReview() {
   if (!survey) {
     return (
       <s-box border="base" padding="base" borderRadius="base">
-        <s-text>{TXT.loading}</s-text>
+        <s-text>{st.loadingText}</s-text>
       </s-box>
     );
   }
@@ -226,6 +256,7 @@ function ProductReview() {
   const answerOptions = question.answers ?? [];
   const isScale = question.questionType === 'rating' || question.questionType === 'nps';
   const textBoxSelected = answerOptions.some((o) => o.haveTextBox && selected.includes(String(o.id)));
+  const buttonSize = st.buttonWidth === 'fill' ? { inlineSize: 'fill' } : {};
 
   function record(answerText) {
     const updated = [...answers];
@@ -303,7 +334,7 @@ function ProductReview() {
     else record(`other(${value})`);
   }
 
-  // SAVE button: go to the next question, honouring any skip rule on the saved answer
+  // Next button: go to the next question, honouring any skip rule on the saved answer
   function onSave() {
     const saved = answers[currentIndex]?.answer;
     advance(answers, nextStep(question, saved));
@@ -312,17 +343,20 @@ function ProductReview() {
   const scaleValues = question.questionType === 'rating'
     ? ['1', '2', '3', '4', '5']
     : ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10'];
-  const scaleLow = question.questionType === 'rating' ? TXT.ratingLow : TXT.npsLow;
-  const scaleHigh = question.questionType === 'rating' ? TXT.ratingHigh : TXT.npsHigh;
+  const scaleLow = question.questionType === 'rating' ? st.ratingLow : st.npsLow;
+  const scaleHigh = question.questionType === 'rating' ? st.ratingHigh : st.npsHigh;
+  const onFirstQuestion = currentIndex === 0;
 
   return (
-    <s-box border="base" padding="base" borderRadius="base">
-      <s-stack direction="block" gap="base">
-        {survey.reward && currentIndex === 0 && (
-          <s-text type="strong">{TXT.rewardTeaser.replace('{amount}', rewardAmount(survey.reward))}</s-text>
-        )}
-        <s-text color="subdued">{TXT.question.replace('{n}', currentIndex + 1).replace('{total}', questions.length)}</s-text>
-        <s-heading>{question.text}</s-heading>
+    <s-box {...cardProps(st)}>
+      <s-stack direction="block" gap={st.spacing}>
+        {onFirstQuestion && styledText(st.title, st.titleLook, st.titleColor, st.align)}
+        {onFirstQuestion && styledText(st.description, st.descriptionLook, st.descriptionColor, st.align)}
+        {survey.reward && onFirstQuestion
+          && styledText(fill(st.teaserText, { amount: rewardAmount(survey.reward) }), st.teaserLook, st.teaserColor, st.align)}
+        {st.showCounter
+          && styledText(fill(st.counterText, { n: currentIndex + 1, total: questions.length }), st.counterLook, st.counterColor, st.align)}
+        {styledText(question.text, st.questionLook, st.questionColor, st.align)}
 
         {isScale ? (
           <s-stack direction="block" gap="small">
@@ -344,7 +378,7 @@ function ProductReview() {
           </s-stack>
         ) : question.isTextBox ? (
           <s-text-field
-            label={TXT.enterSomething}
+            label={st.textFieldLabel}
             value={textInput}
             onInput={(e) => onTextChange(e.currentTarget.value)}
           />
@@ -352,6 +386,7 @@ function ProductReview() {
           <s-choice-list
             name={`quiz-response-${currentIndex}`}
             multiple={question.isMultiChoice}
+            {...(st.choiceLayout !== 'auto' ? { variant: st.choiceLayout } : {})}
             onChange={onChoiceChange}
           >
             {answerOptions.map((option) => (
@@ -368,19 +403,19 @@ function ProductReview() {
 
         {textBoxSelected && !question.isTextBox && (
           <s-text-field
-            label={TXT.enterResponse}
+            label={st.otherLabel}
             value={textInput}
             onInput={(e) => onTextChange(e.currentTarget.value)}
           />
         )}
 
         {isLast ? (
-          <s-button variant="primary" loading={loading} onClick={() => finish(answers)}>
-            {TXT.submit}
+          <s-button variant={st.submitVariant} {...buttonSize} loading={loading} onClick={() => finish(answers)}>
+            {st.submitText}
           </s-button>
         ) : (question.isMultiChoice || question.isTextBox || textBoxSelected) ? (
-          <s-button variant="secondary" onClick={onSave}>
-            {TXT.save}
+          <s-button variant={st.nextVariant} {...buttonSize} onClick={onSave}>
+            {st.nextText}
           </s-button>
         ) : null}
       </s-stack>
