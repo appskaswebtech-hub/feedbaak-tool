@@ -78,6 +78,7 @@ export const TextField = makeTextLike("s-text-field");
 export const TextArea = makeTextLike("s-text-area");
 export const NumberField = makeTextLike("s-number-field");
 export const SearchField = makeTextLike("s-search-field");
+export const PasswordField = makeTextLike("s-password-field");
 
 /** Date field: value and onChange use "YYYY-MM-DD" strings ("" when empty). */
 export function DateField({ value, onChange, ...rest }) {

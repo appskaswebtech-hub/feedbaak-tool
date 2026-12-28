@@ -4,6 +4,7 @@ import { authenticate } from "../shopify.server";
 import { findMatchingSurvey, publicSurvey } from "../utils/surveyMatch.server";
 import { createRewardCode } from "../utils/reward.server";
 import { parseReward, rewardIsLive } from "../utils/reward";
+import { queueKlaviyoSync } from "../utils/klaviyo.server";
 
 // Storefront survey widget API, reached through the Shopify app proxy:
 //   GET  /apps/surveyquery/survey   -> the survey to show on this page
@@ -91,15 +92,20 @@ export const action = async ({ request, params }) => {
     });
   }
 
+  // Survey finished: send it to the shop's Klaviyo, if connected (in the background, after any reward is saved)
+  const syncToKlaviyo = () => { if (body.complete === true) queueKlaviyoSync({ shop, recordId: record.id }); };
+
   // Survey finished: reward code, locked to the logged-in customer (guests can't claim, or one visitor could farm codes)
   if (body.complete === true && hasReward) {
-    if (!customerId) return json({ ok: true, rewardNeedsLogin: true });
+    if (!customerId) { syncToKlaviyo(); return json({ ok: true, rewardNeedsLogin: true }); }
     let discountCode = record.discountCode ?? null;
     if (!discountCode) {
       discountCode = await createRewardCode({ shop, survey, customerId });
       if (discountCode) await prisma.apiProxyData.update({ where: { id: record.id }, data: { discountCode } });
     }
+    syncToKlaviyo();
     return json({ ok: true, discountCode });
   }
+  syncToKlaviyo();
   return json({ ok: true });
 };

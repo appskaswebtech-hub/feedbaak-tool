@@ -128,3 +128,21 @@ model ShopSetup {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 }
+
+// ─── Third-party integrations per shop (Klaviyo) ──────────────
+// One row per shop, created when the merchant connects. The API key is stored encrypted
+// (utils/secrets.server.js) and never sent back to the browser.
+model ShopIntegration {
+  id                 Int       @id @default(autoincrement())
+  shop               String    @unique
+  klaviyoApiKey      String?   @db.Text // encrypted private API key
+  klaviyoKeyHint     String?            // "pk_…abcd", shown in the settings
+  klaviyoAccount     String?            // Klaviyo organization name
+  klaviyoEnabled     Boolean   @default(false)
+  klaviyoSentCount   Int       @default(0)
+  klaviyoLastSyncAt  DateTime?
+  klaviyoLastError   String?   @db.Text
+  klaviyoLastErrorAt DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+}

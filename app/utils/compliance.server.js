@@ -59,6 +59,13 @@ export async function handleShopRedact(db, shop) {
     db.shopSetup.deleteMany({ where: { shop } }),
     db.shopPlan.deleteMany({ where: { shop } }),
   ]);
+  // Connected integrations (Klaviyo key). Separate, so a missing table can never block the redaction above.
+  let integrations = 0;
+  try {
+    integrations = (await db.shopIntegration.deleteMany({ where: { shop } })).count;
+  } catch (error) {
+    console.error("[webhook] shop/redact: could not delete integrations:", error?.message || error);
+  }
   return {
     skipped: false,
     answers: answers.count,
@@ -67,5 +74,6 @@ export async function handleShopRedact(db, shop) {
     responses: responses.count,
     setups: setups.count,
     plans: plans.count,
+    integrations,
   };
 }

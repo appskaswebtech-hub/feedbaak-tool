@@ -10,7 +10,14 @@ export const action = async ({ request }) => {
     const webhook = await verifyShopifyWebhook(request);
     shop = webhook.shop;
     const { count } = await db.session.deleteMany({ where: { shop } });
-    console.log(`[webhook] ${webhook.topic} for ${shop}: removed ${count} session(s)`);
+    // The merchant's Klaviyo key is a credential: drop it as soon as the app is removed
+    let integrations = 0;
+    try {
+      integrations = (await db.shopIntegration.deleteMany({ where: { shop } })).count;
+    } catch (error) {
+      console.error(`[webhook] app/uninstalled for ${shop}: could not delete integrations:`, error?.message || error);
+    }
+    console.log(`[webhook] ${webhook.topic} for ${shop}: removed ${count} session(s), ${integrations} integration(s)`);
     return new Response(null, { status: 200 });
   } catch (error) {
     if (error instanceof Response) {

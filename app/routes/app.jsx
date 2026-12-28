@@ -18,6 +18,13 @@ export const loader = async ({ request }) => {
   return { apiKey: process.env.SHOPIFY_API_KEY || "" };
 };
 
+// A page's clientAction marks a dropped connection with networkError (see app.integrations.jsx).
+// Then skip reloading this layout's data too; in every other case keep Remix's default.
+export const shouldRevalidate = ({ actionResult, defaultShouldRevalidate }) => {
+  if (actionResult?.networkError) return false;
+  return defaultShouldRevalidate;
+};
+
 export default function App() {
   const { apiKey } = useLoaderData();
 
@@ -31,6 +38,7 @@ export default function App() {
         <s-link href="/app/manage">Responses</s-link>
         <s-link href="/app/visualize">Reports</s-link>
         <s-link href="/app/attribution">Attribution</s-link>
+        <s-link href="/app/integrations">Integrations</s-link>
         <s-link href="/app/billing">Plans</s-link>
       </s-app-nav>
       <Outlet />

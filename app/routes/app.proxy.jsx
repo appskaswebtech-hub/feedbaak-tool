@@ -2,6 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { createRewardCode, orderBelongsToShop } from "../utils/reward.server";
 import { parseReward, rewardIsLive } from "../utils/reward";
 import { authenticate } from "../shopify.server";
+import { queueKlaviyoSync } from "../utils/klaviyo.server";
 
 const prisma = new PrismaClient();
 
@@ -198,6 +199,9 @@ export async function loader({ request }) {
           }
         }
       }
+
+      // Survey finished: send it to the shop's Klaviyo, if connected (in the background, after the reward is saved)
+      if (complete && validAnswers.length > 0) queueKlaviyoSync({ shop, recordId: record.id });
 
       return new Response(
         JSON.stringify({
