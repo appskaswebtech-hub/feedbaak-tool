@@ -1,16 +1,23 @@
-import { authenticate } from "../shopify.server";
 import db from "../db.server";
+import { verifyShopifyWebhook } from "../utils/webhook.server";
 
+// app/uninstalled: the shop's access tokens stop working, so its sessions are removed.
+// Surveys and responses stay until shop/redact (48 hours later), so a quick reinstall loses nothing.
+// Webhooks can arrive more than once and after the sessions are already gone: deleteMany is safe then.
 export const action = async ({ request }) => {
-  const { shop, session, topic } = await authenticate.webhook(request);
-
-  console.log(`Received ${topic} webhook for ${shop}`);
-
-  // Webhook requests can trigger multiple times and after an app has already been uninstalled.
-  // If this webhook already ran, the session may have been deleted previously.
-  if (session) {
-    await db.session.deleteMany({ where: { shop } });
+  let shop = "";
+  try {
+    const webhook = await verifyShopifyWebhook(request);
+    shop = webhook.shop;
+    const { count } = await db.session.deleteMany({ where: { shop } });
+    console.log(`[webhook] ${webhook.topic} for ${shop}: removed ${count} session(s)`);
+    return new Response(null, { status: 200 });
+  } catch (error) {
+    if (error instanceof Response) {
+      if (error.status === 401) console.warn("[webhook] rejected: invalid HMAC");
+      return error;
+    }
+    console.error(`[webhook] app/uninstalled for ${shop || "unknown"} failed:`, error?.message || error);
+    return new Response(null, { status: 500 });
   }
-
-  return new Response();
 };
