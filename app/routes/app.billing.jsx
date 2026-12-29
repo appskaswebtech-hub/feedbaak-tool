@@ -198,6 +198,13 @@ export default function BillingPage() {
   };
 
   const currentLabel = PLANS[currentPlan]?.label ?? String(currentPlan || "free");
+  // The hint under the current plan depends on what is still left to unlock.
+  const planHintKey =
+    currentPlan === "advanced"
+      ? "billing_top_plan_hint"
+      : currentPlan === "pro"
+        ? "billing_upgrade_hint_pro"
+        : "billing_upgrade_hint";
 
   return (
     <s-page heading="Plans">
@@ -213,7 +220,7 @@ export default function BillingPage() {
           <s-icon type="info" tone="info" />
           <s-text type="strong">{t("billing_current_plan", { plan: currentLabel })}</s-text>
         </s-stack>
-        <s-paragraph color="subdued">{t("billing_upgrade_hint")}</s-paragraph>
+        <s-paragraph color="subdued">{t(planHintKey)}</s-paragraph>
       </s-section>
 
       <s-query-container>
