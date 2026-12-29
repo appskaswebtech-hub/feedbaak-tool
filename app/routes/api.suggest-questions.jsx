@@ -1,277 +1,184 @@
 // app/routes/api.suggest-questions.jsx
+// "AI Suggest Questions" in the survey editor.
+// Uses the AI provider from app/utils/ai.server.js. When AI is not set up or fails,
+// it answers with ready-made questions in the survey's language, so the button always works.
 
 import { json } from "@remix-run/node";
 import { authenticate } from "../shopify.server";
-import { PrismaClient } from "@prisma/client";
+import { getShopPlanFromDB } from "../utils/planUtils";
+import { questionLimitFor } from "../config/plans";
+import { generateJSON, aiReady, AiError } from "../utils/ai.server";
 
-const prisma = new PrismaClient();
+const MAX_SUGGESTIONS = 8; // never more than the plan's questions per survey
 
-// ── Plan limits ───────────────────────────────────────────────
-const PLAN_QUESTION_COUNT = {
-  free:     5, // never more than the plan's questions per survey (app/config/plans.js)
-  pro:      8,
-  advanced: 8,
-};
-
-// ── Language config ───────────────────────────────────────────
 const LANGUAGE_CONFIG = {
-  en: {
-    label:       "English",
-    flag:        "🇬🇧",
-    surveyField: "default",
-    yesNo:       ["Yes", "No"],
-    prompt:      "Generate the questions in English.",
-    fallbackOptions: ["Excellent", "Good", "Average", "Poor"],
-    fallbackQuestion: "How would you rate your experience?",
-  },
-  fr: {
-    label:       "French",
-    flag:        "🇫🇷",
-    surveyField: "french",
-    yesNo:       ["Oui", "Non"],
-    prompt:      "Generate the questions in French (français). All question text and all options must be in French.",
-    fallbackOptions: ["Excellent", "Bien", "Moyen", "Mauvais"],
-    fallbackQuestion: "Comment évalueriez-vous votre expérience ?",
-  },
-  es: {
-    label:       "Spanish",
-    flag:        "🇪🇸",
-    surveyField: "spanish",
-    yesNo:       ["Sí", "No"],
-    prompt:      "Generate the questions in Spanish (español). All question text and all options must be in Spanish.",
-    fallbackOptions: ["Excelente", "Bueno", "Regular", "Malo"],
-    fallbackQuestion: "¿Cómo calificaría su experiencia?",
-  },
-  it: {
-    label:       "Italian",
-    flag:        "🇮🇹",
-    surveyField: "italian",
-    yesNo:       ["Sì", "No"],
-    prompt:      "Generate the questions in Italian (italiano). All question text and all options must be in Italian.",
-    fallbackOptions: ["Eccellente", "Buono", "Nella media", "Scarso"],
-    fallbackQuestion: "Come valuterebbe la sua esperienza?",
-  },
+  en: { label: "English", yesNo: ["Yes", "No"], fallbackOptions: ["Excellent", "Good", "Average", "Poor"] },
+  fr: { label: "French", yesNo: ["Oui", "Non"], fallbackOptions: ["Excellent", "Bien", "Moyen", "Mauvais"] },
+  es: { label: "Spanish", yesNo: ["Sí", "No"], fallbackOptions: ["Excelente", "Bueno", "Regular", "Malo"] },
+  it: { label: "Italian", yesNo: ["Sì", "No"], fallbackOptions: ["Eccellente", "Buono", "Nella media", "Scarso"] },
+  de: { label: "German", yesNo: ["Ja", "Nein"], fallbackOptions: ["Ausgezeichnet", "Gut", "Durchschnittlich", "Schlecht"] },
 };
 
-const VALID_LANGS = Object.keys(LANGUAGE_CONFIG);
+// Ready-made post-purchase questions, used when AI is not available.
+const TEMPLATE_QUESTIONS = {
+  en: [
+    { text: "How did you hear about us?", type: "single", options: ["Google search", "Instagram", "Facebook", "TikTok", "Friend or family", "Other"] },
+    { text: "How would you rate your shopping experience?", type: "single", options: ["Excellent", "Good", "Average", "Poor"] },
+    { text: "Is this your first order with us?", type: "conditional", options: ["Yes", "No"] },
+    { text: "What made you choose us today?", type: "multiChoice", options: ["Product quality", "Price", "Fast shipping", "Reviews", "Brand values"] },
+    { text: "How easy was it to find what you were looking for?", type: "single", options: ["Very easy", "Easy", "Somewhat difficult", "Difficult"] },
+    { text: "How likely are you to buy from us again?", type: "single", options: ["Very likely", "Likely", "Not sure", "Unlikely"] },
+    { text: "Did you find everything you were looking for?", type: "conditional", options: ["Yes", "No"] },
+    { text: "Is there anything we could do better?", type: "textBox", options: [] },
+  ],
+  fr: [
+    { text: "Comment avez-vous entendu parler de nous ?", type: "single", options: ["Recherche Google", "Instagram", "Facebook", "TikTok", "Un ami ou un proche", "Autre"] },
+    { text: "Comment évaluez-vous votre expérience d'achat ?", type: "single", options: ["Excellente", "Bonne", "Moyenne", "Mauvaise"] },
+    { text: "Est-ce votre première commande chez nous ?", type: "conditional", options: ["Oui", "Non"] },
+    { text: "Pourquoi nous avez-vous choisis aujourd'hui ?", type: "multiChoice", options: ["Qualité des produits", "Prix", "Livraison rapide", "Avis clients", "Valeurs de la marque"] },
+    { text: "Avez-vous trouvé facilement ce que vous cherchiez ?", type: "single", options: ["Très facilement", "Facilement", "Assez difficilement", "Difficilement"] },
+    { text: "Quelle est la probabilité que vous achetiez à nouveau chez nous ?", type: "single", options: ["Très probable", "Probable", "Je ne sais pas", "Peu probable"] },
+    { text: "Avez-vous trouvé tout ce que vous cherchiez ?", type: "conditional", options: ["Oui", "Non"] },
+    { text: "Que pourrions-nous améliorer ?", type: "textBox", options: [] },
+  ],
+  es: [
+    { text: "¿Cómo nos conociste?", type: "single", options: ["Búsqueda en Google", "Instagram", "Facebook", "TikTok", "Un amigo o familiar", "Otro"] },
+    { text: "¿Cómo valorarías tu experiencia de compra?", type: "single", options: ["Excelente", "Buena", "Regular", "Mala"] },
+    { text: "¿Es tu primer pedido con nosotros?", type: "conditional", options: ["Sí", "No"] },
+    { text: "¿Por qué nos elegiste hoy?", type: "multiChoice", options: ["Calidad del producto", "Precio", "Envío rápido", "Reseñas", "Valores de la marca"] },
+    { text: "¿Qué tan fácil fue encontrar lo que buscabas?", type: "single", options: ["Muy fácil", "Fácil", "Algo difícil", "Difícil"] },
+    { text: "¿Qué probabilidad hay de que vuelvas a comprarnos?", type: "single", options: ["Muy probable", "Probable", "No estoy seguro", "Poco probable"] },
+    { text: "¿Encontraste todo lo que buscabas?", type: "conditional", options: ["Sí", "No"] },
+    { text: "¿Hay algo que podamos mejorar?", type: "textBox", options: [] },
+  ],
+  it: [
+    { text: "Come ci hai conosciuto?", type: "single", options: ["Ricerca Google", "Instagram", "Facebook", "TikTok", "Un amico o familiare", "Altro"] },
+    { text: "Come valuteresti la tua esperienza di acquisto?", type: "single", options: ["Eccellente", "Buona", "Nella media", "Scarsa"] },
+    { text: "È il tuo primo ordine da noi?", type: "conditional", options: ["Sì", "No"] },
+    { text: "Perché ci hai scelto oggi?", type: "multiChoice", options: ["Qualità del prodotto", "Prezzo", "Spedizione veloce", "Recensioni", "Valori del marchio"] },
+    { text: "Quanto è stato facile trovare ciò che cercavi?", type: "single", options: ["Molto facile", "Facile", "Abbastanza difficile", "Difficile"] },
+    { text: "Quanto è probabile che acquisterai di nuovo da noi?", type: "single", options: ["Molto probabile", "Probabile", "Non so", "Poco probabile"] },
+    { text: "Hai trovato tutto ciò che cercavi?", type: "conditional", options: ["Sì", "No"] },
+    { text: "C'è qualcosa che potremmo migliorare?", type: "textBox", options: [] },
+  ],
+  de: [
+    { text: "Wie haben Sie von uns erfahren?", type: "single", options: ["Google-Suche", "Instagram", "Facebook", "TikTok", "Freunde oder Familie", "Sonstiges"] },
+    { text: "Wie bewerten Sie Ihr Einkaufserlebnis?", type: "single", options: ["Ausgezeichnet", "Gut", "Durchschnittlich", "Schlecht"] },
+    { text: "Ist das Ihre erste Bestellung bei uns?", type: "conditional", options: ["Ja", "Nein"] },
+    { text: "Warum haben Sie sich heute für uns entschieden?", type: "multiChoice", options: ["Produktqualität", "Preis", "Schneller Versand", "Bewertungen", "Markenwerte"] },
+    { text: "Wie einfach war es, das Gesuchte zu finden?", type: "single", options: ["Sehr einfach", "Einfach", "Etwas schwierig", "Schwierig"] },
+    { text: "Wie wahrscheinlich ist es, dass Sie wieder bei uns kaufen?", type: "single", options: ["Sehr wahrscheinlich", "Wahrscheinlich", "Weiß nicht", "Unwahrscheinlich"] },
+    { text: "Haben Sie alles gefunden, was Sie gesucht haben?", type: "conditional", options: ["Ja", "Nein"] },
+    { text: "Was könnten wir besser machen?", type: "textBox", options: [] },
+  ],
+};
+
+const QUESTION_TYPES = ["single", "multiChoice", "conditional", "textBox"];
+
+const SUGGESTION_SCHEMA = {
+  type: "object",
+  properties: {
+    questions: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          text: { type: "string" },
+          type: { type: "string", enum: QUESTION_TYPES },
+          options: { type: "array", items: { type: "string" } },
+        },
+        required: ["text", "type", "options"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["questions"],
+  additionalProperties: false,
+};
 
 export const action = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const shop = session.shop;
 
-  // ── Read requested language from POST body ─────────────────
-  // Frontend sends: { lang: "es" }  (optional, defaults to "en")
-  let requestedLang = "en";
-  try {
-    const body = await request.json().catch(() => ({}));
-    if (body?.lang && VALID_LANGS.includes(body.lang)) {
-      requestedLang = body.lang;
-    }
-  } catch (_) { /* no body → default to en */ }
+  const body = await request.json().catch(() => ({}));
+  const lang = LANGUAGE_CONFIG[body?.lang] ? body.lang : "en";
+  const langConfig = LANGUAGE_CONFIG[lang];
 
-  const langConfig = LANGUAGE_CONFIG[requestedLang];
+  const plan = await getShopPlanFromDB(shop);
+  const planName = plan.name ?? "free";
+  const questionCount = Math.min(MAX_SUGGESTIONS, questionLimitFor(planName));
 
-  // ── Fetch plan from DB ─────────────────────────────────────
-  let planName      = "free";
-  let questionCount = PLAN_QUESTION_COUNT.free;
-
-  try {
-    const shopPlan = await prisma.shopPlan.findUnique({ where: { shop } });
-    if (shopPlan && shopPlan.status === "active") {
-      planName      = shopPlan.plan || "free";
-      questionCount = PLAN_QUESTION_COUNT[planName] ?? PLAN_QUESTION_COUNT.free;
-    }
-  } catch (e) {
-    console.error("Failed to fetch shop plan:", e);
-  }
-
-  // ── Fetch store info from Shopify ──────────────────────────
-  let storeName        = "Online Store";
-  let storeDescription = "";
-  let productTypes     = "general products";
-
-  try {
-    const response = await admin.graphql(`
-      query {
-        shop {
-          name
-          description
-          productTypes(first: 10) {
-            edges { node }
-          }
-        }
-      }
-    `);
-    const shopData   = await response.json();
-    const shopInfo   = shopData.data.shop;
-    storeName        = shopInfo.name || "Online Store";
-    storeDescription = shopInfo.description || "";
-    productTypes     = shopInfo.productTypes.edges
-      .map((e) => e.node)
-      .filter(Boolean)
-      .join(", ") || "general products";
-  } catch (e) {
-    console.error("Failed to fetch shop info:", e);
-  }
-
-  console.log(
-    `[suggest-questions] shop=${shop} lang=${requestedLang} ` +
-    `(${langConfig.label}) plan=${planName} count=${questionCount}`
-  );
-
-  // ── Build the Ollama prompt ────────────────────────────────
-  const prompt = `You are helping a Shopify store create a customer feedback survey.
-Store Name: ${storeName}
-Description: ${storeDescription}
-Product Types: ${productTypes}
-
-${langConfig.prompt}
-
-Suggest exactly ${questionCount} customer feedback question(s) for this store.
-Each question must have a "type" field from these 4 types only:
-- "single"      = one answer from options (e.g. rating, satisfaction)
-- "multiChoice" = customer can select multiple options
-- "conditional" = Yes or No answer ONLY — options must be exactly ["${langConfig.yesNo[0]}", "${langConfig.yesNo[1]}"]
-- "textBox"     = customer types a free text answer — options must be empty []
-
-Rules:
-1. ALL question text and ALL option text must be written in ${langConfig.label}.
-2. For "conditional" type, options MUST be exactly ["${langConfig.yesNo[0]}", "${langConfig.yesNo[1]}"] — no other values.
-3. For "textBox" type, options MUST be an empty array [].
-4. For "single" and "multiChoice", provide 3-5 relevant options in ${langConfig.label}.
-5. Return ONLY a valid JSON array. No explanation. No markdown. No extra text.
-
-Example format:
-[
-  {"text": "...", "type": "single", "options": ["...", "...", "..."]},
-  {"text": "...", "type": "conditional", "options": ["${langConfig.yesNo[0]}", "${langConfig.yesNo[1]}"]},
-  {"text": "...", "type": "multiChoice", "options": ["...", "...", "..."]},
-  {"text": "...", "type": "textBox", "options": []}
-]`;
-
-  // ── Call Ollama ────────────────────────────────────────────
-  let ollamaResponse;
-  try {
-    ollamaResponse = await fetch("http://69.62.85.108:11434/api/generate", {
-      method:  "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model:  "llama3.2:1b",
-        stream: false,
-        prompt,
-      }),
+  const base = { planName, questionCount, language: lang, languageLabel: langConfig.label };
+  const templates = () =>
+    json({
+      ...base,
+      source: "templates",
+      storeName: "",
+      questions: TEMPLATE_QUESTIONS[lang].slice(0, questionCount),
     });
+
+  if (!aiReady()) return templates();
+
+  // Store context for better questions (name, description, product types)
+  let storeName = "Online Store";
+  let storeDescription = "";
+  let productTypes = "general products";
+  try {
+    const response = await admin.graphql(`#graphql
+      query SuggestShopInfo {
+        shop { name description productTypes(first: 10) { edges { node } } }
+      }`);
+    const { data } = await response.json();
+    storeName = data?.shop?.name || storeName;
+    storeDescription = data?.shop?.description || "";
+    productTypes = (data?.shop?.productTypes?.edges ?? []).map((e) => e.node).filter(Boolean).join(", ") || productTypes;
   } catch (e) {
-    console.error("Ollama connection error:", e);
-    return json(
-      { error: "Cannot connect to AI server. Please try again later." },
-      { status: 503 }
-    );
+    console.error("[suggest-questions] shop info failed:", e?.message || e);
   }
 
-  const ollamaData = await ollamaResponse.json();
-  console.log(`[suggest-questions] Ollama raw (${requestedLang}):`, ollamaData.response);
+  const system =
+    "You write short, friendly post-purchase survey questions for Shopify stores. " +
+    "Questions are shown on the thank-you page right after checkout, so they must be quick to answer. " +
+    "Mix the question types, put the most useful question first, and avoid asking for personal data.";
 
-  // ── Parse and validate response ────────────────────────────
+  const prompt = `Store name: ${storeName}
+Store description: ${storeDescription || "(none)"}
+Product types: ${productTypes}
+
+Write exactly ${questionCount} survey questions in ${langConfig.label}. All question text and options must be in ${langConfig.label}.
+Types:
+- "single": one answer from 3-5 options
+- "multiChoice": several answers from 3-5 options
+- "conditional": a Yes/No question; options must be exactly ["${langConfig.yesNo[0]}", "${langConfig.yesNo[1]}"]
+- "textBox": the customer types an answer; options must be []`;
+
   try {
-    let raw = ollamaData.response.trim();
-
-    // Fix common Ollama formatting issues
-    raw = raw
-      .replace(/[\u201C\u201D]/g, '"')  // smart double quotes
-      .replace(/[\u2018\u2019]/g, "'")  // smart single quotes
-      .replace(/""+/g, '"')             // multiple quotes
-      .replace(/,\s*]/g, "]")           // trailing commas before ]
-      .replace(/,\s*}/g, "}")           // trailing commas before }
-      .replace(/"\s*"]/g, '"]')         // extra quote before ]
-      .replace(/\n/g, " ")              // newlines
-      .trim();
-
-    // Try direct JSON parse first
-    try {
-      const questions = JSON.parse(raw);
-      if (Array.isArray(questions) && questions.length > 0) {
-        const validated = validateAndFixQuestions(questions, questionCount, langConfig);
-        return json({
-          questions:     validated,
-          storeName,
-          planName,
-          questionCount,
-          language:      requestedLang,
-          languageLabel: langConfig.label,
-          languageFlag:  langConfig.flag,
-        });
-      }
-    } catch (_) { /* not valid JSON, try extracting */ }
-
-    // Extract JSON array from surrounding text
-    const jsonStart = raw.indexOf("[");
-    const jsonEnd   = raw.lastIndexOf("]") + 1;
-
-    if (jsonStart !== -1 && jsonEnd > jsonStart) {
-      let extracted = raw.slice(jsonStart, jsonEnd);
-      extracted = extracted
-        .replace(/""+/g, '"')
-        .replace(/,\s*]/g, "]")
-        .replace(/,\s*}/g, "}")
-        .replace(/"\s*"]/g, '"]');
-
-      const questions = JSON.parse(extracted);
-      if (Array.isArray(questions) && questions.length > 0) {
-        const validated = validateAndFixQuestions(questions, questionCount, langConfig);
-        return json({
-          questions:     validated,
-          storeName,
-          planName,
-          questionCount,
-          language:      requestedLang,
-          languageLabel: langConfig.label,
-          languageFlag:  langConfig.flag,
-        });
-      }
-    }
-
-    console.error("[suggest-questions] Could not parse response:", raw);
-    return json(
-      { error: "AI returned unexpected format. Please try again." },
-      { status: 500 }
-    );
-  } catch (e) {
-    console.error("[suggest-questions] Parse error:", e);
-    return json(
-      { error: "Failed to parse AI suggestions. Please try again." },
-      { status: 500 }
-    );
+    const { data } = await generateJSON({ system, prompt, schema: SUGGESTION_SCHEMA, maxTokens: 4000 });
+    const questions = cleanQuestions(data?.questions, questionCount, langConfig);
+    if (questions.length === 0) return templates();
+    console.log(`[suggest-questions] shop=${shop} lang=${lang} plan=${planName} count=${questions.length}`);
+    return json({ ...base, source: "ai", storeName, questions });
+  } catch (err) {
+    if (!(err instanceof AiError)) console.error("[suggest-questions] unexpected:", err);
+    else console.error(`[suggest-questions] AI ${err.code}; showing ready-made questions`);
+    return templates();
   }
 };
 
-// ── Validate and fix each question ────────────────────────────
-function validateAndFixQuestions(questions, limit, langConfig) {
-  const validTypes = ["single", "multiChoice", "conditional", "textBox"];
-
-  return questions
+// Keep only valid questions and enforce the options each type needs.
+function cleanQuestions(list, limit, langConfig) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((q) => q && typeof q.text === "string" && q.text.trim())
     .slice(0, limit)
     .map((q) => {
-      // Fix invalid type
-      if (!validTypes.includes(q.type)) q.type = "single";
-
-      // Enforce correct options per type
-      if (q.type === "conditional") {
-        // Always use the language-correct Yes/No
-        q.options = [langConfig.yesNo[0], langConfig.yesNo[1]];
-      } else if (q.type === "textBox") {
-        q.options = [];
-      } else {
-        // single / multiChoice must have options
-        if (!Array.isArray(q.options) || q.options.length === 0) {
-          q.options = langConfig.fallbackOptions;
-        }
-      }
-
-      return {
-        text:    q.text || langConfig.fallbackQuestion,
-        type:    q.type,
-        options: q.options,
-      };
+      const type = QUESTION_TYPES.includes(q.type) ? q.type : "single";
+      let options = Array.isArray(q.options)
+        ? q.options.map((o) => String(o ?? "").trim()).filter(Boolean).slice(0, 6)
+        : [];
+      if (type === "conditional") options = [...langConfig.yesNo];
+      else if (type === "textBox") options = [];
+      else if (options.length < 2) options = [...langConfig.fallbackOptions];
+      return { text: q.text.trim().slice(0, 250), type, options };
     });
 }

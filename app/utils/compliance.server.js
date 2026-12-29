@@ -66,6 +66,13 @@ export async function handleShopRedact(db, shop) {
   } catch (error) {
     console.error("[webhook] shop/redact: could not delete integrations:", error?.message || error);
   }
+  // Saved AI insight reports (they quote answer texts). Separate for the same reason.
+  let insights = 0;
+  try {
+    insights = (await db.surveyInsight.deleteMany({ where: { shop } })).count;
+  } catch (error) {
+    console.error("[webhook] shop/redact: could not delete insights:", error?.message || error);
+  }
   return {
     skipped: false,
     answers: answers.count,
@@ -75,5 +82,6 @@ export async function handleShopRedact(db, shop) {
     setups: setups.count,
     plans: plans.count,
     integrations,
+    insights,
   };
 }

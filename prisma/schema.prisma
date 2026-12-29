@@ -146,3 +146,20 @@ model ShopIntegration {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 }
+
+// ─── AI insight reports ───────────────────────────────────────
+// One row per report a merchant creates on the AI Insights page. `result` is the JSON the
+// page shows (summary, themes, sentiment, actions). Rows are only added; nothing else changes.
+model SurveyInsight {
+  id            Int      @id @default(autoincrement())
+  shop          String
+  surveyTitle   String?  // null = all surveys
+  period        String   // "30" | "90" | "365" | "all"
+  responseCount Int      @default(0)
+  textCount     Int      @default(0)
+  result        String   @db.LongText
+  model         String?
+  createdAt     DateTime @default(now())
+
+  @@index([shop, createdAt])
+}

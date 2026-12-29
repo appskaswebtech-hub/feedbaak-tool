@@ -16,6 +16,7 @@ export const PLANS = {
     checkoutDesign: false,   // thank-you page design and texts editor
     attribution:   false,    // marketing attribution report
     exportResponses: false,  // download responses as Excel, CSV or JSON
+    aiInsightsPerDay: 0,     // AI insight reports a store can create per day
     trialDays:     0,
   },
   pro: {
@@ -29,6 +30,7 @@ export const PLANS = {
     checkoutDesign: true,
     attribution:   true,
     exportResponses: true,
+    aiInsightsPerDay: 3,
     trialDays:     0,
   },
   advanced: {
@@ -42,6 +44,7 @@ export const PLANS = {
     checkoutDesign: true,
     attribution:   true,
     exportResponses: true,
+    aiInsightsPerDay: 10,
     trialDays:     0,
   },
 };
@@ -71,6 +74,11 @@ export function planAllows(planName, feature) {
   return planFor(planName)[feature] === true;
 }
 
+// AI insight reports per day for a plan (0 = not on this plan).
+export function aiInsightsPerDay(planName) {
+  return planFor(planName).aiInsightsPerDay ?? 0;
+}
+
 // What the Plans page lists for each plan. Keep it true to the limits above.
 export const PLAN_FEATURES = {
   free: [
@@ -94,4 +102,12 @@ export const PLAN_FEATURES = {
     "Everything in Pro",
     "Unlimited questions per survey",
   ],
+};
+
+// Plans page lines for AI insights. Shown only when the server has an AI provider set up,
+// so the cards never promise something the app cannot do.
+export const AI_PLAN_FEATURES = {
+  free: [],
+  pro: [`AI insights: themes, sentiment and summary (${PLANS.pro.aiInsightsPerDay} reports a day)`],
+  advanced: [`AI insights: ${PLANS.advanced.aiInsightsPerDay} reports a day`],
 };

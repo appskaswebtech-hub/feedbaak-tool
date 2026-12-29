@@ -38,6 +38,7 @@ export default function App() {
         <s-link href="/app/manage">Responses</s-link>
         <s-link href="/app/visualize">Reports</s-link>
         <s-link href="/app/attribution">Attribution</s-link>
+        <s-link href="/app/insights">AI insights</s-link>
         <s-link href="/app/integrations">Integrations</s-link>
         <s-link href="/app/billing">Plans</s-link>
       </s-app-nav>

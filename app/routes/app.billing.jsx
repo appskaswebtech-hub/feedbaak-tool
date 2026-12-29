@@ -5,7 +5,8 @@ import { useLoaderData, useActionData, useNavigation, useSubmit } from "@remix-r
 import { useState, useEffect } from "react";
 import { bool } from "../components/polaris";
 import { authenticate }      from "../shopify.server";
-import { PLANS, PLAN_KEYS, PLAN_FEATURES } from "../config/plans";
+import { PLANS, PLAN_KEYS, PLAN_FEATURES, AI_PLAN_FEATURES } from "../config/plans";
+import { aiReady } from "../utils/ai.server";
 import {
   getShopPlanFromDB,
   updateShopPlan,
@@ -47,7 +48,8 @@ async function isDevelopmentStore(admin) {
 export const loader = async ({ request }) => {
   const { session } = await authenticate.admin(request);
   const plan = await getShopPlanFromDB(session.shop);
-  return json({ currentPlan: plan.name });
+  // AI lines are listed only when the server has an AI provider, so the cards stay true
+  return json({ currentPlan: plan.name, aiAvailable: aiReady() });
 };
 
 // ─── ACTION ───────────────────────────────────────────────────
@@ -176,7 +178,7 @@ export const action = async ({ request }) => {
 
 // ─── COMPONENT ──────────────────────────────────────────────────
 export default function BillingPage() {
-  const { currentPlan } = useLoaderData();
+  const { currentPlan, aiAvailable } = useLoaderData();
   const actionData = useActionData();
   const navigation = useNavigation();
   const submit = useSubmit();
@@ -249,7 +251,7 @@ export default function BillingPage() {
 
                   <s-stack gap="small-200">
                     <s-text type="strong">{t("billing_included")}</s-text>
-                    {plan.features.map((feature) => (
+                    {[...plan.features, ...(aiAvailable ? AI_PLAN_FEATURES[plan.key] ?? [] : [])].map((feature) => (
                       // Icon column + text column: a long line wraps under its own first word, never under the tick
                       <s-grid key={feature} gridTemplateColumns="auto 1fr" gap="small-200" alignItems="start">
                         <s-icon type="check" tone="success" size="small" />

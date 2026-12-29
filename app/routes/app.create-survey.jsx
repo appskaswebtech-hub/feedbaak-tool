@@ -430,6 +430,7 @@ export default function CreateSurvey() {
   const [aiSuggestions, setAiSuggestions]           = useState([]);
   const [aiLoading, setAiLoading]                   = useState(false);
   const [aiError, setAiError]                       = useState("");
+  const [aiSource, setAiSource]                     = useState("ai"); // "ai" | "templates"
   const [selectedSuggestions, setSelectedSuggestions] = useState([]);
   const [aiStoreName, setAiStoreName]               = useState("");
   const [aiLanguageLabel, setAiLanguageLabel]       = useState("English");
@@ -544,7 +545,7 @@ export default function CreateSurvey() {
       const res = await fetch("/api/suggest-questions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: LANGUAGES[surveyLanguage]?.isoCode ?? "en" }) });
       const data = await res.json();
       if (data.error) { setAiError(data.error); }
-      else { setAiSuggestions(data.questions || []); setAiStoreName(data.storeName || ""); setAiLanguageLabel(data.languageLabel || LANGUAGES[surveyLanguage]?.label || "English"); }
+      else { setAiSuggestions(data.questions || []); setAiSource(data.source || "ai"); setAiStoreName(data.storeName || ""); setAiLanguageLabel(data.languageLabel || LANGUAGES[surveyLanguage]?.label || "English"); }
     } catch { setAiError("Failed to connect to AI."); }
     finally { setAiLoading(false); }
   };
@@ -1135,9 +1136,15 @@ export default function CreateSurvey() {
           )}
           {!aiLoading && aiSuggestions.length > 0 && (
             <s-stack gap="base">
-              <s-banner tone="success">
-                {`${t("ai_generated", { count: aiSuggestions.length, lang: aiLanguageLabel })} ${aiStoreName ? t("ai_for_store", { store: aiStoreName }) : t("ai_for_your_store")}`}
-              </s-banner>
+              {aiSource === "templates" ? (
+                <s-banner tone="info">
+                  {`Popular post-purchase questions in ${aiLanguageLabel}. Pick the ones you like and edit them as you wish.`}
+                </s-banner>
+              ) : (
+                <s-banner tone="success">
+                  {`${t("ai_generated", { count: aiSuggestions.length, lang: aiLanguageLabel })} ${aiStoreName ? t("ai_for_store", { store: aiStoreName }) : t("ai_for_your_store")}`}
+                </s-banner>
+              )}
               <s-stack direction="inline" gap="small-200" alignItems="center" justifyContent="space-between">
                 <s-text type="strong">{t("selected_of", { sel: selectedSuggestions.length, total: aiSuggestions.length })}</s-text>
                 <s-button variant="tertiary" onClick={handleSelectAll}>
