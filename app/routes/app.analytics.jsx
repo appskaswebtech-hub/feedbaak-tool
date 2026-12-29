@@ -10,10 +10,9 @@ import { getT, LANG_KEY_TO_ISO } from "../utils/translations";
 import { getSurveyStatus, STATUS_BADGE, describeTarget } from "../utils/surveyStatus";
 import { bool, Modal, MetricCard } from "../components/polaris";
 
-const prisma = new PrismaClient();
+import { MAX_SURVEYS, PLAN_LABELS, questionLimitFor } from "../config/plans";
 
-const QUESTION_LIMITS = { free: 1, pro: 5, advanced: Infinity };
-const PLAN_LABELS = { free: "Free", pro: "Pro", advanced: "Advanced" };
+const prisma = new PrismaClient();
 
 const LANGUAGES = {
   default: { label: "English" },
@@ -49,14 +48,13 @@ export const loader = async ({ request }) => {
 
   const shopPlan = await getShopPlanFromDB(shop);
   const planName = shopPlan.name ?? "free";
-  const rawLimit = QUESTION_LIMITS[planName] ?? 1;
+  const rawLimit = questionLimitFor(planName);
 
   const surveys = await prisma.survey.findMany({
     where: { shop },
     include: { questions: { include: { answers: true } } },
   });
 
-  const MAX_SURVEYS = 10;
   const usedLanguages = surveys.map((s) => getLang(s));
   const totalQuestions = surveys.reduce((sum, s) => sum + (s.questions?.length || 0), 0);
 

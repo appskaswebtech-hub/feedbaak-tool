@@ -5,7 +5,7 @@ import { useLoaderData, useActionData, useNavigation, useSubmit } from "@remix-r
 import { useState, useEffect } from "react";
 import { bool } from "../components/polaris";
 import { authenticate }      from "../shopify.server";
-import { PLANS, PLAN_KEYS }  from "../config/plans";
+import { PLANS, PLAN_KEYS, PLAN_FEATURES } from "../config/plans";
 import {
   getShopPlanFromDB,
   updateShopPlan,
@@ -13,35 +13,35 @@ import {
 import { getT, LANG_KEY_TO_ISO } from "../utils/translations";
 
 // ─── UI Plan definitions ───────────────────────────────────────
+// The cards list PLAN_FEATURES from app/config/plans.js: the same file the limits come from.
 const PLANS_UI = [
-    {
-      key: "free", color: "#f6f6f7", popular: false,
-      featureKeys: [
-        "billing_feat_1_survey",
-        "billing_feat_basic_types",
-        "billing_feat_email_notif",
-        "billing_feat_standard_support",
-      ],
-    },
-    {
-      key: "pro", color: "#f0f7ff", popular: true,
-      featureKeys: [
-        "billing_feat_5_surveys",
-        "billing_feat_all_types",
-        "billing_feat_priority_support",
-        "billing_feat_analytics",
-      ],
-    },
-    {
-      key: "advanced", color: "#f3f0ff", popular: false,
-      featureKeys: [
-        "billing_feat_unlimited",
-        "billing_feat_all_types",
-        "billing_feat_priority_support",
-        "billing_feat_export",
-      ],
-    },
-  ].map((ui) => ({ ...ui, ...PLANS[ui.key] }));
+  { key: "free",     popular: false },
+  { key: "pro",      popular: true  },
+  { key: "advanced", popular: false },
+].map((ui) => ({ ...ui, ...PLANS[ui.key], features: PLAN_FEATURES[ui.key] }));
+
+// The app's paid subscriptions that are still running on Shopify.
+async function activePlanSubscriptions(admin) {
+  const res = await admin.graphql(`#graphql
+    query ActivePlanSubscriptions {
+      currentAppInstallation { activeSubscriptions { id name status } }
+    }`);
+  const body = await res.json();
+  const subs = body?.data?.currentAppInstallation?.activeSubscriptions ?? [];
+  return subs.filter((s) => s.status === "ACTIVE" && PLAN_KEYS.includes(String(s.name).toLowerCase()));
+}
+
+// Development stores can't pay, so their subscriptions are test charges. Real stores: never.
+async function isDevelopmentStore(admin) {
+  try {
+    const res = await admin.graphql(`#graphql
+      query ShopPlanKind { shop { plan { partnerDevelopment } } }`);
+    const body = await res.json();
+    return body?.data?.shop?.plan?.partnerDevelopment === true;
+  } catch (_) {
+    return false;
+  }
+}
 
 // ─── LOADER ───────────────────────────────────────────────────
 export const loader = async ({ request }) => {
@@ -59,6 +59,29 @@ export const action = async ({ request }) => {
   const returnLang = formData.get("returnLang") || "default";
 
   if (planKey === "free") {
+    // Moving to Free must also stop the paid subscription on Shopify, or the merchant keeps
+    // being charged. If Shopify refuses, nothing changes here and the merchant sees why.
+    try {
+      for (const sub of await activePlanSubscriptions(admin)) {
+        const res = await admin.graphql(`#graphql
+          mutation CancelPlanSubscription($id: ID!) {
+            appSubscriptionCancel(id: $id) {
+              userErrors { field message }
+              appSubscription { id status }
+            }
+          }`, { variables: { id: sub.id } });
+        const body = await res.json();
+        const errors = body?.data?.appSubscriptionCancel?.userErrors ?? [];
+        if (errors.length > 0 || body?.errors) {
+          console.error("[app.billing] cancel failed:", errors.length ? errors : body.errors);
+          return json({ error: "Shopify could not cancel the current plan. Please try again." }, { status: 400 });
+        }
+        console.log(`[app.billing] cancelled ${sub.name} subscription for ${shop}`);
+      }
+    } catch (err) {
+      console.error("[app.billing] cancel error:", err);
+      return json({ error: "Shopify could not cancel the current plan. Please try again." }, { status: 500 });
+    }
     await updateShopPlan(shop, "free", null);
     const redirectUrl = returnLang !== "default" ? `/app?lang=${returnLang}` : "/app";
     return redirect(redirectUrl);
@@ -69,6 +92,7 @@ export const action = async ({ request }) => {
   }
 
   const selectedPlan = PLANS[planKey];
+  const testCharge = await isDevelopmentStore(admin);
 
   try {
     const response = await admin.graphql(
@@ -102,7 +126,7 @@ export const action = async ({ request }) => {
           name: planKey,
           returnUrl: `https://${shop}/admin/apps/${process.env.SHOPIFY_API_KEY}/app/billing-return`,
           trialDays: 0,
-          test:      false,
+          test:      testCharge,
           lineItems: [
             {
               plan: {
@@ -218,11 +242,12 @@ export default function BillingPage() {
 
                   <s-stack gap="small-200">
                     <s-text type="strong">{t("billing_included")}</s-text>
-                    {plan.featureKeys.map((key) => (
-                      <s-stack key={key} direction="inline" gap="small-200" alignItems="center">
+                    {plan.features.map((feature) => (
+                      // Icon column + text column: a long line wraps under its own first word, never under the tick
+                      <s-grid key={feature} gridTemplateColumns="auto 1fr" gap="small-200" alignItems="start">
                         <s-icon type="check" tone="success" size="small" />
-                        <s-text>{t(key)}</s-text>
-                      </s-stack>
+                        <s-text>{feature}</s-text>
+                      </s-grid>
                     ))}
                   </s-stack>
 

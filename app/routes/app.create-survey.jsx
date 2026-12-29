@@ -7,18 +7,17 @@ import { useState, useEffect, useRef } from "react";
 import { bool, Modal, TextField, TextArea, NumberField, Select, Checkbox, Switch, DateField, ColorField } from "../components/polaris";
 import { authenticate } from "../shopify.server";
 import { getShopPlanFromDB } from "../utils/planUtils";
+import { MAX_SURVEYS, PLAN_LABELS, planFor, planAllows, questionLimitFor } from "../config/plans";
 import { getT, LANG_KEY_TO_ISO } from "../utils/translations";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { SURVEY_TEMPLATES } from "../utils/surveyTemplates";
 import { TARGET_TYPES } from "../utils/surveyStatus";
-import { parseReward, sanitizeReward } from "../utils/reward";
+import { parseReward, sanitizeReward, rewardAllowedOnPlan } from "../utils/reward";
 import { sanitizeCheckoutStyle } from "../utils/checkoutStyle";
 import CheckoutStyleEditor from "../components/CheckoutStyleEditor";
 
 const prisma = new PrismaClient();
 
-const QUESTION_LIMITS = { free: 1, pro: 5, advanced: Infinity };
-const PLAN_LABELS     = { free: "Free", pro: "Pro", advanced: "Advanced" };
 
 const LANGUAGES = {
   default: { label: "Default (English)", flag: "", badge: "info",    isoCode: "en" },
@@ -36,7 +35,6 @@ const CONDITIONAL_LABELS = {
   german:  { yes: "Ja",  no: "Nein" },
 };
 
-const MAX_SURVEYS = 10;
 
 const PLACEMENT_OPTIONS = [
   { label: "Thank-you page (after checkout)", value: "thankyou" },
@@ -141,6 +139,10 @@ async function shopCurrency(admin) {
   }
 }
 
+// Can this survey give a reward on this plan? (see rewardAllowedOnPlan)
+const rewardAllowed = (planName, surveys, surveyId) =>
+  rewardAllowedOnPlan(planFor(planName).rewardSurveys, surveys, surveyId);
+
 // ─── LOADER ───────────────────────────────────────────────────
 export const loader = async ({ request }) => {
   const { session, scopes } = await authenticate.admin(request);
@@ -151,7 +153,7 @@ export const loader = async ({ request }) => {
 
   const shopPlan = await getShopPlanFromDB(shop);
   const planName = shopPlan.name ?? "free";
-  const rawLimit = QUESTION_LIMITS[planName] ?? 1;
+  const rawLimit = questionLimitFor(planName);
 
   const surveys = await prisma.survey.findMany({
     where: { shop },
@@ -171,6 +173,8 @@ export const loader = async ({ request }) => {
     questionLimit: rawLimit === Infinity ? null : rawLimit,
     maxSurveys: MAX_SURVEYS, editSurvey,
     discountsAllowed: await canCreateDiscounts(scopes),
+    rewardAllowed: rewardAllowed(planName, surveys, editSurvey?.id ?? null),
+    designAllowed: planAllows(planName, "checkoutDesign"),
   });
 };
 
@@ -211,7 +215,16 @@ export const action = async ({ request }) => {
 
   const shopPlan      = await getShopPlanFromDB(shop);
   const planName      = shopPlan.name ?? "free";
-  const questionLimit = QUESTION_LIMITS[planName] ?? 1;
+  const questionLimit = questionLimitFor(planName);
+
+  // Thank-you page design and texts are a Pro feature. On Free the saved design is kept as it
+  // is (a new survey gets the default look), whatever the browser sends.
+  if (!planAllows(planName, "checkoutDesign")) {
+    const previous = surveyId ? await prisma.survey.findFirst({ where: { id: surveyId, shop }, select: { design: true } }) : null;
+    const designObj = JSON.parse(design);
+    designObj.checkout = sanitizeCheckoutStyle(parseJsonSafe(previous?.design, {})?.checkout);
+    surveyExtras.design = JSON.stringify(designObj);
+  }
 
   if (questionLimit !== Infinity && questions.length > questionLimit)
     return json({ error: `Your ${PLAN_LABELS[planName]} plan allows only ${questionLimit} question(s). You have ${questions.length}. Please upgrade.`, limitReached: true }, { status: 403 });
@@ -244,6 +257,11 @@ export const action = async ({ request }) => {
   // Never promise customers a reward the app can't create
   if (rewardData.enabled && !(await canCreateDiscounts(scopes)))
     return json({ error: "Allow the app to create discount codes (in the Reward section), or turn the reward off." }, { status: 400 });
+  if (rewardData.enabled) {
+    const shopSurveys = await prisma.survey.findMany({ where: { shop }, select: { id: true, reward: true } });
+    if (!rewardAllowed(planName, shopSurveys, surveyId))
+      return json({ error: `The ${PLAN_LABELS[planName]} plan gives a reward discount code on 1 survey, and another survey already has one. Upgrade to Pro for rewards on every survey, or turn the reward off here.`, limitReached: true }, { status: 403 });
+  }
 
   try {
     if (!surveyId) {
@@ -321,7 +339,7 @@ const AI_TYPE_LABELS = { single: "Single choice", multiChoice: "Multiple choice"
 export default function CreateSurvey() {
   const {
     usedLanguages,
-    shop, planName, questionLimit, editSurvey, discountsAllowed: discountsAllowedAtLoad,
+    shop, planName, questionLimit, editSurvey, discountsAllowed: discountsAllowedAtLoad, rewardAllowed: rewardOnPlan, designAllowed,
   } = useLoaderData();
   const actionData = useActionData();
   const navigate   = useNavigate();
@@ -928,11 +946,17 @@ export default function CreateSurvey() {
       )}
 
       {/* ── Thank-you page design ── */}
+      {showsOnThankYou && !designAllowed && (
+        <s-banner tone="info" heading="Thank-you page design and texts are on the Pro plan">
+          Change the colors, styles and every text of the survey on the thank-you page. Your survey keeps its current look until then.
+          <s-button slot="secondary-actions" variant="secondary" onClick={() => navigate("/app/billing")}>See plans</s-button>
+        </s-banner>
+      )}
       {showsOnThankYou && (
         <CheckoutStyleEditor
           value={design.checkout}
           onChange={(patch) => setDesign((prev) => ({ ...prev, checkout: { ...prev.checkout, ...patch } }))}
-          disabled={isSubmitting}
+          disabled={isSubmitting || !designAllowed}
           sampleQuestion={questions[0]}
           reward={reward.enabled ? reward : null}
         />
@@ -986,8 +1010,15 @@ export default function CreateSurvey() {
             details="A thank-you for their time. It usually gets you more answers."
             checked={reward.enabled}
             onChange={(on) => updateReward({ enabled: on })}
-            disabled={isSubmitting}
+            disabled={isSubmitting || (!rewardOnPlan && !reward.enabled)}
           />
+
+          {rewardOnPlan === false && !reward.enabled && (
+            <s-banner tone="info" heading="Rewards on more surveys are on the Pro plan">
+              {`The ${PLAN_LABELS[planName] ?? planName} plan gives a reward discount code on 1 survey, and another survey already has one. Upgrade to Pro to add rewards to every survey.`}
+              <s-button slot="secondary-actions" variant="secondary" onClick={() => navigate("/app/billing")}>See plans</s-button>
+            </s-banner>
+          )}
 
           {reward.enabled && !discountsAllowed && (
             <s-banner tone="warning" heading="Allow the app to create discount codes">

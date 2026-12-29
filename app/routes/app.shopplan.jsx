@@ -237,52 +237,15 @@ export const action = async ({ request }) => {
 
   try {
 
-    // ── Update plan after billing approval ──────────────────
+    // ── Update: refused ─────────────────────────────────────
+    // A plan must never be set from a value the browser sends: that would give paid
+    // features without paying. Plans change only through Shopify billing
+    // (app.billing-return) or "sync", which reads the real subscription from Shopify.
     if (action === "update") {
-      const { plan: planKey, subscriptionId } = body;
-
-      if (!planKey) {
-        return json(
-          { ok: false, error: "Missing required field: plan." },
-          { status: 400 }
-        );
-      }
-
-      if (!PLAN_KEYS.includes(planKey)) {
-        return json(
-          {
-            ok:    false,
-            error: `Invalid plan "${planKey}". Allowed: ${PLAN_KEYS.join(" | ")}`,
-          },
-          { status: 400 }
-        );
-      }
-
-      // ✅ Upsert directly into ShopPlan
-      const saved = await prisma.shopPlan.upsert({
-        where:  { shop },
-        update: {
-          plan:             planKey,
-          subscriptionId:   subscriptionId ?? null,
-          status:           "active",
-          billingStartedAt: planKey !== "free" ? new Date() : null,
-          updatedAt:        new Date(),
-        },
-        create: {
-          shop,
-          plan:             planKey,
-          subscriptionId:   subscriptionId ?? null,
-          status:           "active",
-          billingStartedAt: planKey !== "free" ? new Date() : null,
-        },
-      });
-
-      return json({
-        ok:     true,
-        action: "update",
-        shop,
-        plan:   formatPlan(saved),
-      });
+      return json(
+        { ok: false, error: "The plan comes from Shopify billing. Use action \"sync\"." },
+        { status: 400 }
+      );
     }
 
     // ── Force sync from Shopify API ─────────────────────────

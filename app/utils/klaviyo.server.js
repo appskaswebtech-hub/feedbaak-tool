@@ -7,6 +7,8 @@
 import prisma from "../db.server";
 import { decryptSecret } from "./secrets.server";
 import { buildSurveyEvent, EMAIL_PATTERN } from "./klaviyo";
+import { klaviyoAllowed } from "../config/plans";
+import { getShopPlanFromDB } from "./planUtils";
 
 export const KLAVIYO_REVISION = "2026-10-15";
 const API_BASE = "https://a.klaviyo.com/api";
@@ -115,6 +117,9 @@ export async function syncResponseToKlaviyo({ shop, recordId }) {
   try {
     const integration = await prisma.shopIntegration.findUnique({ where: { shop } });
     if (!integration?.klaviyoEnabled || !integration.klaviyoApiKey) return { skipped: "not connected" };
+    // Klaviyo is a Pro and Advanced feature: on Free (for example after a downgrade) nothing is sent.
+    const plan = await getShopPlanFromDB(shop);
+    if (!klaviyoAllowed(plan.name)) return { skipped: "plan" };
 
     const record = await prisma.apiProxyData.findFirst({ where: { id: recordId, shop } });
     if (!record) return { skipped: "no response" };

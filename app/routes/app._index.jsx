@@ -11,10 +11,9 @@ import { getSurveyStatus, STATUS_BADGE } from "../utils/surveyStatus";
 import { bool, MetricCard } from "../components/polaris";
 import { listChoiceQuestions, collectResponses, summarize, periodStart } from "../utils/attribution";
 
-const prisma = new PrismaClient();
+import { MAX_SURVEYS, PLAN_LABELS, planAllows, questionLimitFor } from "../config/plans";
 
-const QUESTION_LIMITS = { free: 1, pro: 5, advanced: Infinity };
-const PLAN_LABELS     = { free: "Free", pro: "Pro", advanced: "Advanced" };
+const prisma = new PrismaClient();
 
 const getLang = (survey) =>
   survey.language ?? (survey.isFrenchVersion ? "french" : "default");
@@ -32,14 +31,13 @@ export const loader = async ({ request }) => {
 
   const shopPlan = await getShopPlanFromDB(shop);
   const planName = shopPlan.name ?? "free";
-  const rawLimit = QUESTION_LIMITS[planName] ?? 1;
+  const rawLimit = questionLimitFor(planName);
 
   const surveys = await prisma.survey.findMany({
     where: { shop },
     include: { questions: { include: { answers: true } } },
   });
 
-  const MAX_SURVEYS   = 10;
   const usedLanguages = surveys.map((s) => getLang(s));
   const totalQuestions = surveys.reduce((sum, s) => sum + (s.questions?.length || 0), 0);
 
@@ -60,8 +58,9 @@ export const loader = async ({ request }) => {
 
   // Top marketing channel over the last 30 days (read-only; never blocks the page)
   let attribution = null;
+  const attributionAllowed = planAllows(planName, "attribution"); // Pro feature
   try {
-    const attributionQuestion = listChoiceQuestions(surveys).find((q) => q.suggested);
+    const attributionQuestion = attributionAllowed ? listChoiceQuestions(surveys).find((q) => q.suggested) : null;
     if (attributionQuestion) {
       const recentFeedbacks = await prisma.apiProxyData.findMany({
         where: { shop, createdAt: { gte: periodStart("30") } },
@@ -77,6 +76,7 @@ export const loader = async ({ request }) => {
 
   return json({
     attribution,
+    attributionAllowed,
     blockSeen: !!setupRow?.blockSeenAt,
     hasResponses: responseCount > 0,
     responseCount,
@@ -91,7 +91,7 @@ export const loader = async ({ request }) => {
 export default function DashboardIndex() {
   const {
     surveys, shop, planName, questionLimit,
-    maxSurveys, blockSeen, hasResponses, responseCount, attribution,
+    maxSurveys, blockSeen, hasResponses, responseCount, attribution, attributionAllowed,
   } = useLoaderData();
 
   const navigate = useNavigate();
@@ -260,7 +260,15 @@ export default function DashboardIndex() {
       <s-section slot="aside" heading="Marketing attribution" padding="none">
         <s-box padding="base" background="base" border="base" borderRadius="base">
           <s-stack gap="small-200">
-            {attribution?.topChannel ? (
+            {!attributionAllowed ? (
+              <>
+                <s-stack direction="inline" gap="small-200" alignItems="center">
+                  <s-text type="strong">See which channels bring you customers</s-text>
+                  <s-badge tone="info">Pro</s-badge>
+                </s-stack>
+                <s-text color="subdued">Share, orders and revenue for each channel, from your “How did you hear about us?” answers.</s-text>
+              </>
+            ) : attribution?.topChannel ? (
               <>
                 <s-text color="subdued">Top channel, last 30 days</s-text>
                 <s-stack direction="inline" gap="small-200" alignItems="center">
@@ -275,7 +283,9 @@ export default function DashboardIndex() {
               <s-text color="subdued">Ask “How did you hear about us?” to see which channels bring you customers.</s-text>
             )}
             <s-stack direction="inline">
-              <s-button variant="secondary" icon="chart-donut" onClick={() => navigate("/app/attribution")}>View attribution</s-button>
+              {attributionAllowed
+                ? <s-button variant="secondary" icon="chart-donut" onClick={() => navigate("/app/attribution")}>View attribution</s-button>
+                : <s-button variant="secondary" onClick={() => navigate("/app/billing")}>See plans</s-button>}
             </s-stack>
           </s-stack>
         </s-box>

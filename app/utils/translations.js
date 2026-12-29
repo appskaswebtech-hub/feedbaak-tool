@@ -225,7 +225,7 @@ const translations = {
     billing_redirecting: "Redirecting to Shopify billing...",
     billing_redirect_wait: "Please wait while we redirect you to confirm your subscription.",
     billing_current_plan: "You are currently on the {plan} plan",
-    billing_upgrade_hint: "Upgrade below to unlock more surveys and premium features.",
+    billing_upgrade_hint: "Upgrade for more questions, rewards on every survey, thank-you page design, attribution, export and Klaviyo.",
     billing_most_popular: "Most Popular",
     billing_current: "Current",
     billing_free: "Free",

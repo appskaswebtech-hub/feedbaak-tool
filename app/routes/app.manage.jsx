@@ -1,11 +1,13 @@
 // app/routes/app.manage.jsx — Responses: list, filter, view, delete and export survey answers
 
-import { json, useLoaderData, useNavigation, useSubmit } from "@remix-run/react";
+import { json, useLoaderData, useNavigate, useNavigation, useSubmit } from "@remix-run/react";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { PrismaClient } from "@prisma/client";
 import * as XLSX from "xlsx";
 import { authenticate } from "../shopify.server";
 import { getShopDomain } from "../utils/shopDomain.server";
+import { getShopPlanFromDB } from "../utils/planUtils";
+import { planAllows } from "../config/plans";
 import { getT, LANG_KEY_TO_ISO } from "../utils/translations";
 import { bool, Modal, MetricCard, Pager, SearchField, Select, DateField } from "../components/polaris";
 
@@ -16,14 +18,15 @@ export const loader = async ({ request }) => {
   // Outside try/catch: auth redirects/responses thrown here must reach Remix
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
+  const exportAllowed = planAllows((await getShopPlanFromDB(shop)).name, "exportResponses"); // Pro feature
   try {
     const shopDomain = await getShopDomain(admin, shop);
     const feedbacks = await prisma.apiProxyData.findMany({ where: { shop }, orderBy: { createdAt: "desc" } });
     const surveyData = await prisma.survey.findMany({ where: { shop }, include: { questions: true } });
-    return json({ feedbacks, surveyData, shop, shopDomain, success: true });
+    return json({ feedbacks, surveyData, shop, shopDomain, exportAllowed, success: true });
   } catch (error) {
     console.error("Loader error:", error);
-    return json({ feedbacks: [], surveyData: [], shop, shopDomain: null, success: false, error: error.message }, { status: 500 });
+    return json({ feedbacks: [], surveyData: [], shop, shopDomain: null, exportAllowed, success: false, error: error.message }, { status: 500 });
   }
 };
 
@@ -64,8 +67,9 @@ const toDateInput = (d) => {
 const otherText = (value) => (value?.startsWith("other(") ? value.replace(/^other\((.*?)\)$/, "$1") : value);
 
 export default function Manage() {
-  const { feedbacks = [], surveyData = [], shop, error } = useLoaderData();
+  const { feedbacks = [], surveyData = [], shop, error, exportAllowed } = useLoaderData();
   const navigation = useNavigation();
+  const navigate = useNavigate();
   const submit = useSubmit();
   const isLoading = navigation.state === "loading" || navigation.state === "submitting";
 
@@ -228,9 +232,16 @@ export default function Manage() {
 
   return (
     <s-page heading="Responses">
-      <s-button slot="primary-action" variant="primary" icon="export" disabled={bool(processedFeedbacks.length === 0)} onClick={() => setIsExportModalOpen(true)}>
-        {t("fb_export_btn")}
-      </s-button>
+      {exportAllowed ? (
+        <s-button slot="primary-action" variant="primary" icon="export" disabled={bool(processedFeedbacks.length === 0)} onClick={() => setIsExportModalOpen(true)}>
+          {t("fb_export_btn")}
+        </s-button>
+      ) : (
+        // Export is a Pro feature: the button leads to the plans
+        <s-button slot="primary-action" variant="secondary" icon="lock" onClick={() => navigate("/app/billing")}>
+          {`${t("fb_export_btn")} (Pro)`}
+        </s-button>
+      )}
 
       {/* ── Summary ── */}
       <s-section heading="Summary">

@@ -2,7 +2,7 @@
 // and saved on the customer's Klaviyo profile, for segments and flows.
 
 import { json } from "@remix-run/node";
-import { useFetcher, useLoaderData } from "@remix-run/react";
+import { useFetcher, useLoaderData, useNavigate } from "@remix-run/react";
 import { useEffect, useState } from "react";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import prisma from "../db.server";
@@ -11,6 +11,8 @@ import { bool, PasswordField, TextField, Switch } from "../components/polaris";
 import { encryptSecret, decryptSecret } from "../utils/secrets.server";
 import { getKlaviyoAccount, sendKlaviyoEvent } from "../utils/klaviyo.server";
 import { buildTestEvent, EMAIL_PATTERN, SURVEY_METRIC, TEST_METRIC } from "../utils/klaviyo";
+import { getShopPlanFromDB } from "../utils/planUtils";
+import { klaviyoAllowed, PLAN_LABELS } from "../config/plans";
 
 // Klaviyo private keys look like pk_<6 chars>_<hex>: allow letters, digits, "_" and "-".
 const KEY_PATTERN = /^pk_[A-Za-z0-9_-]{10,200}$/;
@@ -63,9 +65,13 @@ export const loader = async ({ request }) => {
     shopEmail = body?.data?.shop?.email || "";
   } catch (_) { /* optional: only pre-fills the test email */ }
 
+  const plan = await getShopPlanFromDB(shop);
+
   return json({
     tableReady,
     shopEmail,
+    planAllowsKlaviyo: klaviyoAllowed(plan.name),
+    planLabel: PLAN_LABELS[plan.name] ?? "Free",
     metric: SURVEY_METRIC,
     testMetric: TEST_METRIC,
     klaviyo: integration?.klaviyoApiKey
@@ -88,6 +94,13 @@ export const action = async ({ request }) => {
   const shop = session.shop;
   const form = await request.formData();
   const intent = String(form.get("intent") || "");
+
+  // Klaviyo is on the Pro and Advanced plans. Pausing and disconnecting always work.
+  const plan = await getShopPlanFromDB(shop);
+  const needsPlan = intent === "connect" || intent === "test" || (intent === "toggle" && form.get("enabled") === "true");
+  if (needsPlan && !klaviyoAllowed(plan.name)) {
+    return json({ intent, ok: false, message: "Klaviyo is included in the Pro and Advanced plans. Upgrade to use it." }, { status: 403 });
+  }
 
   try {
     if (intent === "connect") {
@@ -177,8 +190,9 @@ export const shouldRevalidate = ({ actionResult, defaultShouldRevalidate }) => {
 };
 
 export default function Integrations() {
-  const { tableReady, shopEmail, klaviyo, metric, testMetric } = useLoaderData();
+  const { tableReady, shopEmail, klaviyo, metric, testMetric, planAllowsKlaviyo, planLabel } = useLoaderData();
   const fetcher = useFetcher();
+  const navigate = useNavigate();
   const shopify = useAppBridge();
   const [apiKey, setApiKey] = useState("");
   const [testEmail, setTestEmail] = useState(shopEmail || "");
@@ -213,16 +227,26 @@ export default function Integrations() {
               {klaviyo.connected
                 ? <s-badge tone={klaviyo.enabled ? "success" : "warning"}>{klaviyo.enabled ? "Connected" : "Paused"}</s-badge>
                 : <s-badge>Not connected</s-badge>}
+              {!planAllowsKlaviyo && <s-badge tone="info">Pro plan</s-badge>}
             </s-stack>
             <s-paragraph>
               Send every finished survey to Klaviyo. Each response becomes a &quot;{metric}&quot; event on the customer&apos;s profile, and each answer is saved as a profile property named after the question. Use them to build segments (for example, customers who found you on Instagram) and to start flows.
             </s-paragraph>
 
+            {!planAllowsKlaviyo && (
+              <s-banner tone="info" heading="Klaviyo is included in the Pro and Advanced plans">
+                {klaviyo.connected
+                  ? `Your store is on the ${planLabel} plan, so responses are not sent to Klaviyo. Your connection is kept: upgrade and sending starts again.`
+                  : `Your store is on the ${planLabel} plan. Upgrade to Pro to send every finished survey to Klaviyo.`}
+                <s-button slot="secondary-actions" variant="primary" onClick={() => navigate("/app/billing")}>See plans</s-button>
+              </s-banner>
+            )}
+
             {result && !result.ok && (
               <s-banner tone="critical">{result.message}</s-banner>
             )}
 
-            {!klaviyo.connected ? (
+            {!klaviyo.connected && !planAllowsKlaviyo ? null : !klaviyo.connected ? (
               <s-stack gap="base">
                 <s-box padding="base" background="subdued" borderRadius="base">
                   <s-stack gap="small-200">

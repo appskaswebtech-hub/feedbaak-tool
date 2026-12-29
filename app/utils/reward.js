@@ -24,3 +24,16 @@ export function parseReward(text) {
 
 /** A reward that can actually be issued */
 export const rewardIsLive = (reward) => reward.enabled && reward.value > 0;
+
+/**
+ * Can this survey give a reward when the plan allows `limit` reward surveys (a number or
+ * Infinity)? `surveys` are the store's surveys ({ id, reward }); `surveyId` is the one being
+ * saved (null for a new survey). A survey that already gives a reward always keeps it, also
+ * after a downgrade, so saving it never breaks.
+ */
+export function rewardAllowedOnPlan(limit, surveys, surveyId) {
+  if (limit === Infinity) return true;
+  const ids = (surveys || []).filter((s) => parseReward(s.reward).enabled).map((s) => s.id);
+  if (surveyId && ids.includes(surveyId)) return true;
+  return ids.filter((id) => id !== surveyId).length < limit;
+}

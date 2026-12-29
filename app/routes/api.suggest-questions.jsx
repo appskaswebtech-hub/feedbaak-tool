@@ -8,8 +8,8 @@ const prisma = new PrismaClient();
 
 // ── Plan limits ───────────────────────────────────────────────
 const PLAN_QUESTION_COUNT = {
-  free:     1,
-  pro:      5,
+  free:     5, // never more than the plan's questions per survey (app/config/plans.js)
+  pro:      8,
   advanced: 8,
 };
 
@@ -79,7 +79,7 @@ export const action = async ({ request }) => {
     const shopPlan = await prisma.shopPlan.findUnique({ where: { shop } });
     if (shopPlan && shopPlan.status === "active") {
       planName      = shopPlan.plan || "free";
-      questionCount = PLAN_QUESTION_COUNT[planName] ?? 1;
+      questionCount = PLAN_QUESTION_COUNT[planName] ?? PLAN_QUESTION_COUNT.free;
     }
   } catch (e) {
     console.error("Failed to fetch shop plan:", e);

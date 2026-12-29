@@ -5,6 +5,8 @@ import { json } from "@remix-run/node";
 import { useLoaderData, useNavigate, useNavigation } from "@remix-run/react";
 import { PrismaClient } from "@prisma/client";
 import { authenticate } from "../shopify.server";
+import { getShopPlanFromDB } from "../utils/planUtils";
+import { planAllows, PLAN_LABELS } from "../config/plans";
 import { Select, MetricCard, bool } from "../components/polaris";
 import {
   listChoiceQuestions, pickQuestion, collectResponses, summarize, PERIODS, periodStart,
@@ -56,6 +58,12 @@ export const loader = async ({ request }) => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
   const url = new URL(request.url);
+
+  // The attribution report is a Pro feature: on Free, show what it does and how to get it
+  const plan = await getShopPlanFromDB(shop);
+  if (!planAllows(plan.name, "attribution")) {
+    return json({ locked: true, planLabel: PLAN_LABELS[plan.name] ?? "Free" });
+  }
 
   const period = PERIODS.some((p) => p.value === url.searchParams.get("period"))
     ? url.searchParams.get("period")
@@ -134,6 +142,40 @@ const formatDate = (d) => new Date(d).toLocaleDateString("en-US", { month: "shor
 const csvCell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
 
 export default function Attribution() {
+  const data = useLoaderData();
+  return data?.locked ? <AttributionLocked planLabel={data.planLabel} /> : <AttributionReport />;
+}
+
+function AttributionLocked({ planLabel }) {
+  const navigate = useNavigate();
+  return (
+    <s-page heading="Marketing attribution">
+      <s-section>
+        <s-stack gap="base">
+          <s-stack direction="inline" gap="small-200" alignItems="center">
+            <s-heading>See which channels bring you customers</s-heading>
+            <s-badge tone="info">Pro plan</s-badge>
+          </s-stack>
+          <s-paragraph>
+            Ask &quot;How did you hear about us?&quot; after checkout and this report turns the answers into your marketing picture.
+          </s-paragraph>
+          <s-unordered-list>
+            <s-list-item>Share of customers from each channel: Instagram, Google, friends and more</s-list-item>
+            <s-list-item>Orders and revenue from each channel</s-list-item>
+            <s-list-item>Any period: the last 7, 30 or 90 days, 12 months or all time</s-list-item>
+          </s-unordered-list>
+          <s-text color="subdued">{`Your store is on the ${planLabel} plan. Your answers are saved and appear here as soon as you upgrade.`}</s-text>
+          <s-stack direction="inline" gap="small-200">
+            <s-button variant="primary" onClick={() => navigate("/app/billing")}>See plans</s-button>
+            <s-button variant="secondary" onClick={() => navigate("/app/manage")}>Read responses</s-button>
+          </s-stack>
+        </s-stack>
+      </s-section>
+    </s-page>
+  );
+}
+
+function AttributionReport() {
   const { period, questions, question, summary, otherAnswers, revenue } = useLoaderData();
   const navigate = useNavigate();
   const navigation = useNavigation();
