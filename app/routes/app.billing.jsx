@@ -201,12 +201,13 @@ export default function BillingPage() {
 
   const currentLabel = PLANS[currentPlan]?.label ?? String(currentPlan || "free");
   // The hint under the current plan depends on what is still left to unlock.
+  // AI insights are mentioned only when the server has AI set up
   const planHintKey =
     currentPlan === "advanced"
       ? "billing_top_plan_hint"
       : currentPlan === "pro"
-        ? "billing_upgrade_hint_pro"
-        : "billing_upgrade_hint";
+        ? (aiAvailable ? "billing_upgrade_hint_pro_ai" : "billing_upgrade_hint_pro")
+        : (aiAvailable ? "billing_upgrade_hint_ai" : "billing_upgrade_hint");
 
   return (
     <s-page heading="Plans">

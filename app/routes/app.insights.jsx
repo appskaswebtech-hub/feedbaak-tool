@@ -102,7 +102,7 @@ export const action = async ({ request }) => {
   const plan = await getShopPlanFromDB(shop);
   const limit = aiInsightsPerDay(plan.name);
   if (limit <= 0) {
-    return json({ ok: false, error: "AI insights are on the Pro and Advanced plans.", limitReached: true }, { status: 403 });
+    return json({ ok: false, error: "AI insights are on the Advanced plan.", limitReached: true }, { status: 403 });
   }
   if (!aiReady()) {
     return json({ ok: false, error: "AI insights are not available right now. Please try again later." }, { status: 503 });
@@ -207,7 +207,7 @@ function InsightsLocked({ planLabel }) {
         <s-stack gap="base">
           <s-stack direction="inline" gap="small-200" alignItems="center">
             <s-heading>Understand every answer in seconds</s-heading>
-            <s-badge tone="info">Pro plan</s-badge>
+            <s-badge tone="info">Advanced plan</s-badge>
           </s-stack>
           <s-paragraph>AI reads your survey answers and tells you what customers love, what bothers them and what to do next.</s-paragraph>
           <s-unordered-list>

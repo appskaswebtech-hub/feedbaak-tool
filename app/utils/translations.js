@@ -227,6 +227,8 @@ const translations = {
     billing_current_plan: "You are currently on the {plan} plan",
     billing_upgrade_hint: "Upgrade for more questions, rewards on every survey, thank-you page design, attribution, export and Klaviyo.",
     billing_upgrade_hint_pro: "Upgrade to Advanced for unlimited questions per survey.",
+    billing_upgrade_hint_pro_ai: "Upgrade to Advanced for unlimited questions per survey and AI insights.",
+    billing_upgrade_hint_ai: "Upgrade for more questions, rewards on every survey, thank-you page design, attribution, export, Klaviyo and AI insights.",
     billing_top_plan_hint: "You have every feature of the app.",
     billing_most_popular: "Most Popular",
     billing_current: "Current",

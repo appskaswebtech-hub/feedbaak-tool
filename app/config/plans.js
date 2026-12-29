@@ -30,7 +30,7 @@ export const PLANS = {
     checkoutDesign: true,
     attribution:   true,
     exportResponses: true,
-    aiInsightsPerDay: 3,
+    aiInsightsPerDay: 0,     // AI insights are on Advanced only
     trialDays:     0,
   },
   advanced: {
@@ -44,7 +44,7 @@ export const PLANS = {
     checkoutDesign: true,
     attribution:   true,
     exportResponses: true,
-    aiInsightsPerDay: 10,
+    aiInsightsPerDay: 5,
     trialDays:     0,
   },
 };
@@ -87,7 +87,8 @@ export const PLAN_FEATURES = {
     "Reward discount code on 1 survey",
     "Thank-you page and storefront surveys",
     "All question types, skip logic and 5 languages",
-    "Responses and reports",
+    "Suggested questions in 5 languages",
+    "Responses and reports: charts, ratings and NPS",
   ],
   pro: [
     "Everything in Free",
@@ -108,6 +109,6 @@ export const PLAN_FEATURES = {
 // so the cards never promise something the app cannot do.
 export const AI_PLAN_FEATURES = {
   free: [],
-  pro: [`AI insights: themes, sentiment and summary (${PLANS.pro.aiInsightsPerDay} reports a day)`],
-  advanced: [`AI insights: ${PLANS.advanced.aiInsightsPerDay} reports a day`],
+  pro: [],
+  advanced: [`AI insights: themes, sentiment, summary and next steps (${PLANS.advanced.aiInsightsPerDay} reports a day)`],
 };
