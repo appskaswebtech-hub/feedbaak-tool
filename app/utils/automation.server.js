@@ -11,7 +11,7 @@ import prisma from "../db.server";
 import { unauthenticated } from "../shopify.server";
 import { planAllows } from "../config/plans";
 import { getShopPlanFromDB } from "./planUtils";
-import { buildAnswerTags, buildFlowPayload, cleanPrefix, FLOW_TRIGGER_HANDLE, TAG_SCOPES } from "./automation";
+import { buildAnswerTags, buildFlowPayload, cleanPrefix, FLOW_TRIGGER_HANDLE, TAG_SCOPES, withoutNewFlowFields } from "./automation";
 
 export { TAG_SCOPES };
 const ORDER_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000; // only orders placed in the last 3 days are tagged
@@ -155,7 +155,12 @@ export async function runSurveyAutomations({ shop, recordId, orderId }) {
 
     if (settings.flowEnabled) {
       const payload = buildFlowPayload({ orderId, record, questions });
-      const err = firstError(await graphql(admin, FLOW_TRIGGER, { handle: FLOW_TRIGGER_HANDLE, payload }), "flowTriggerReceive");
+      let err = firstError(await graphql(admin, FLOW_TRIGGER, { handle: FLOW_TRIGGER_HANDLE, payload }), "flowTriggerReceive");
+      if (err) {
+        // Flow may still have the trigger without the newer fields: send the older payload once
+        const retryErr = firstError(await graphql(admin, FLOW_TRIGGER, { handle: FLOW_TRIGGER_HANDLE, payload: withoutNewFlowFields(payload) }), "flowTriggerReceive");
+        if (!retryErr) err = null;
+      }
       if (err) problems.push(`Shopify Flow: ${err}`); else result.flowSent = true;
     }
   } catch (error) {

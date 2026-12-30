@@ -15,26 +15,138 @@ import { authenticate } from "../shopify.server";
 import { getShopPlanFromDB } from "../utils/planUtils";
 import { planAllows } from "../config/plans";
 import { getAutomationSettings } from "../utils/automation.server";
-import { cleanPrefix, exampleTags, MAX_PREFIX_LENGTH, DEFAULT_TAG_PREFIX, scopesForTags } from "../utils/automation";
+import { cleanPrefix, exampleTags, MAX_PREFIX_LENGTH, DEFAULT_TAG_PREFIX, scopesForTags, HAPPY_TAG, UNHAPPY_TAG } from "../utils/automation";
 import { bool, Switch, TextField } from "../components/polaris";
 
 const SAVE_BAR_ID = "automations-save-bar";
 
+// [field name in Flow, variable for emails, what it holds]
 const FLOW_FIELDS = [
-  ["Order", "The order, with its customer, products and tags"],
-  ["Survey title", "The survey that was answered"],
-  ["Answers", "Every question and answer"],
-  ["Marketing channel", "The How did you hear about us? answer"],
-  ["Star rating", "1 to 5, or 0 when not asked"],
-  ["NPS group", "promoter, passive or detractor"],
-  ["Discount code", "The reward code, if one was given"],
+  ["Unhappy customer", "{{unhappyCustomer}}", "True for 1-2 stars or an NPS score of 0-6"],
+  ["Happy customer", "{{happyCustomer}}", "True for 4-5 stars or an NPS score of 9-10"],
+  ["Rating summary", "{{ratingSummary}}", "The rating in words, for example: 2 out of 5 stars"],
+  ["Star rating", "{{starRating}}", "1 to 5, or 0 when not asked"],
+  ["NPS group", "{{npsGroup}}", "promoter, passive or detractor"],
+  ["Answers", "{{answers}}", "Every question and answer"],
+  ["Survey title", "{{surveyTitle}}", "The survey that was answered"],
+  ["Marketing channel", "{{marketingChannel}}", "The How did you hear about us? answer"],
+  ["Discount code", "{{discountCode}}", "The reward code, if one was given"],
+  ["Order", "{{order.name}}", "The order, with its customer, products and tags"],
 ];
 
-const FLOW_IDEAS = [
-  "When the star rating is 2 or less, email your support team with the order.",
-  "When the NPS group is promoter, add the customer to a VIP segment with a tag.",
-  "When the marketing channel is Instagram, add a note to the order for your reports.",
+// Step-by-step workflows the merchant builds once in Shopify Flow. Names in quotes match the Flow editor.
+const RECIPES = [
+  {
+    id: "unhappy-email",
+    title: "Email your team when a customer is unhappy",
+    badge: "Most useful",
+    summary: "Get an email with the order, the rating and every answer when a customer gives 1-2 stars or an NPS score of 0-6. Reach out before they ask for a refund or leave a bad review.",
+    steps: [
+      'Press "Open Shopify Flow" below, then "Create workflow".',
+      'Press "Select a trigger", search for "Survey completed" and choose it.',
+      'Press the small handle under the trigger card and choose "Condition".',
+      'Press "Add criteria", choose "Unhappy customer" and set it to True.',
+      'Press the handle under "True", choose "Action", then search for "Send internal email" and choose it.',
+      'Type your email address in "To". Copy the subject and the message below into the email.',
+      'Name the workflow, for example "Unhappy customer alert", and press "Turn on workflow".',
+    ],
+    copies: [
+      ["Email subject", "Unhappy customer on order {{order.name}}"],
+      ["Email message", "Rating: {{ratingSummary}}\nCustomer: {{order.customer.displayName}} ({{order.email}})\nOrder: {{order.name}}\nSurvey: {{surveyTitle}}\nAnswers: {{answers}}"],
+    ],
+  },
+  {
+    id: "happy-tag",
+    title: "Tag happy customers to ask for a review",
+    badge: "Every plan",
+    summary: "Add a tag to customers who gave 4-5 stars or an NPS score of 9-10. Then send that group a review request with Shopify Email or Klaviyo.",
+    steps: [
+      'Press "Open Shopify Flow" below, then "Create workflow".',
+      'Press "Select a trigger", search for "Survey completed" and choose it.',
+      'Press the small handle under the trigger card and choose "Condition".',
+      'Press "Add criteria", choose "Happy customer" and set it to True.',
+      'Press the handle under "True", choose "Action", then search for "Add customer tags" and choose it.',
+      "Copy the tag below into Tags and press Enter.",
+      'Name the workflow, for example "Happy customer tag", and press "Turn on workflow".',
+    ],
+    copies: [["Tag", "Review request"]],
+  },
 ];
+
+function openFlow() {
+  window.open("shopify://admin/apps/flow", "_top");
+}
+
+/** Copies text; the clipboard API can be blocked inside the admin, so fall back to a hidden textarea. */
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (_) {
+    try {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(area);
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
+function CopyBox({ label, text, shopify }) {
+  const copy = async () => {
+    const ok = await copyText(text);
+    try { shopify.toast.show(ok ? `${label} copied` : "Select the text and copy it", { isError: !ok }); } catch (_) { /* toast is optional */ }
+  };
+  return (
+    <s-stack gap="small-200">
+      <s-stack direction="inline" justifyContent="space-between" alignItems="center">
+        <s-text type="strong">{label}</s-text>
+        <s-button variant="tertiary" icon="clipboard" onClick={copy} accessibilityLabel={`Copy ${label.toLowerCase()}`}>Copy</s-button>
+      </s-stack>
+      <s-box padding="small-200" background="subdued" borderRadius="base">
+        <div style={{ whiteSpace: "pre-wrap", fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", fontSize: "13px", lineHeight: "20px", userSelect: "all" }}>{text}</div>
+      </s-box>
+    </s-stack>
+  );
+}
+
+function RecipeCard({ recipe, open, onToggle, shopify }) {
+  return (
+    <s-box padding="base" border="base" borderRadius="base" background="base">
+      <s-stack gap="base">
+        <s-stack direction="inline" justifyContent="space-between" alignItems="center" gap="small-200">
+          <s-stack direction="inline" gap="small-200" alignItems="center">
+            <s-text type="strong">{recipe.title}</s-text>
+            <s-badge tone="info">{recipe.badge}</s-badge>
+          </s-stack>
+          <s-button variant="secondary" icon={open ? "chevron-up" : "chevron-down"} onClick={onToggle}>
+            {open ? "Hide steps" : "Show steps"}
+          </s-button>
+        </s-stack>
+        <s-text color="subdued">{recipe.summary}</s-text>
+        {open && (
+          <s-stack gap="base">
+            <s-ordered-list>
+              {recipe.steps.map((step) => <s-list-item key={step}>{step}</s-list-item>)}
+            </s-ordered-list>
+            {recipe.copies.map(([label, text]) => <CopyBox key={label} label={label} text={text} shopify={shopify} />)}
+            <s-box>
+              <s-button variant="primary" icon="external" onClick={openFlow}>Open Shopify Flow</s-button>
+            </s-box>
+          </s-stack>
+        )}
+      </s-stack>
+    </s-box>
+  );
+}
 
 async function grantedScopes(scopes) {
   try { return (await scopes.query()).granted ?? []; } catch (_) { return []; }
@@ -133,6 +245,8 @@ export default function Automations() {
   const [tagPrefix, setTagPrefix] = useState(settings.tagPrefix);
   const [error, setError] = useState("");
   const [requesting, setRequesting] = useState(false);
+  const [openRecipe, setOpenRecipe] = useState(flowEnabled ? null : RECIPES[0].id);
+  const hasScoreQuestion = surveys.some((s) => (s.questions ?? []).some((q) => q.questionType === "rating" || q.questionType === "nps"));
 
   // After a save the loader returns the stored values: start again from them
   useEffect(() => {
@@ -257,7 +371,7 @@ export default function Automations() {
               {examples.map((tag) => <s-chip key={tag}>{tag}</s-chip>)}
             </s-stack>
             <s-text color="subdued">
-              Choice answers, star ratings and NPS groups become tags. Text answers and the text customers type in "Other" never do.
+              {`Choice answers, star ratings and NPS groups become tags. A star rating or NPS score also adds "${cleanPrefix(tagPrefix)}: ${HAPPY_TAG}" (4-5 stars, NPS 9-10) or "${cleanPrefix(tagPrefix)}: ${UNHAPPY_TAG}" (1-2 stars, NPS 0-6), so you can filter orders by one tag. Text answers and the text customers type in "Other" never do.`}
             </s-text>
           </s-stack>
 
@@ -279,39 +393,62 @@ export default function Automations() {
               : <s-badge>No active workflow</s-badge>}
           </s-stack>
           <s-paragraph color="subdued">
-            Start a workflow every time a customer finishes a thank-you page survey. In Shopify Flow, create a workflow,
-            choose the trigger "Survey completed" from this app, and add conditions and actions.
+            Shopify Flow is Shopify's free automation app. With the trigger "Survey completed" from this app, Flow can email your
+            team, tag customers or start follow-ups by itself every time a customer finishes a thank-you page survey.
+            Pick a ready-made workflow below and follow the steps; it takes about two minutes, once.
           </s-paragraph>
-
-          <s-stack gap="small-200">
-            <s-text type="strong">Data you can use in the workflow</s-text>
-            <s-table>
-              <s-table-header-row>
-                <s-table-header listSlot="primary">Field</s-table-header>
-                <s-table-header>What it holds</s-table-header>
-              </s-table-header-row>
-              <s-table-body>
-                {FLOW_FIELDS.map(([name, text]) => (
-                  <s-table-row key={name}>
-                    <s-table-cell><s-text type="strong">{name}</s-text></s-table-cell>
-                    <s-table-cell>{text}</s-table-cell>
-                  </s-table-row>
-                ))}
-              </s-table-body>
-            </s-table>
-          </s-stack>
-
-          <s-stack gap="small-200">
-            <s-text type="strong">Ideas</s-text>
-            <s-unordered-list>
-              {FLOW_IDEAS.map((idea) => <s-list-item key={idea}>{idea}</s-list-item>)}
-            </s-unordered-list>
-          </s-stack>
-
+          {flowEnabled && flowSince && <s-text color="subdued">{`A workflow uses this trigger since ${flowSince}.`}</s-text>}
           <s-box>
-            <s-button icon="external" onClick={() => { window.open("shopify://admin/apps/flow", "_top"); }}>Open Shopify Flow</s-button>
+            <s-button icon="external" onClick={openFlow}>Open Shopify Flow</s-button>
           </s-box>
-          {flowEnabled && flowSince && <s-text color="subdued">{`Active since ${flowSince}`}</s-text>}
+        </s-stack>
+      </s-section>
+
+      <s-section heading="Ready-made workflows">
+        <s-stack gap="base">
+          {!hasScoreQuestion && (
+            <s-banner tone="warning" heading="Add a star rating or NPS question first">
+              These workflows look at the star rating or NPS score, and none of your surveys asks for one yet. Add a
+              "Rating" or "NPS" question to the survey shown on the thank-you page.
+              <s-button slot="secondary-actions" onClick={() => navigate("/app/analytics")}>Go to surveys</s-button>
+            </s-banner>
+          )}
+          {RECIPES.map((recipe) => (
+            <RecipeCard
+              key={recipe.id}
+              recipe={recipe}
+              shopify={shopify}
+              open={openRecipe === recipe.id}
+              onToggle={() => setOpenRecipe(openRecipe === recipe.id ? null : recipe.id)}
+            />
+          ))}
+          <s-text color="subdued">
+            Shopify Flow needs the Flow app, which is free. If it is not installed, Shopify offers to install it when you press "Open Shopify Flow".
+          </s-text>
+        </s-stack>
+      </s-section>
+
+      <s-section heading="Data you can use in your own workflows">
+        <s-stack gap="small-200">
+          <s-paragraph color="subdued">
+            Choose these fields in a Flow condition, or type the variable into an email or note. Flow also offers every order field, such as {"{{order.email}}"}.
+          </s-paragraph>
+          <s-table>
+            <s-table-header-row>
+              <s-table-header listSlot="primary">Field</s-table-header>
+              <s-table-header>In emails</s-table-header>
+              <s-table-header>What it holds</s-table-header>
+            </s-table-header-row>
+            <s-table-body>
+              {FLOW_FIELDS.map(([name, variable, text]) => (
+                <s-table-row key={name}>
+                  <s-table-cell><s-text type="strong">{name}</s-text></s-table-cell>
+                  <s-table-cell><s-text color="subdued">{variable}</s-text></s-table-cell>
+                  <s-table-cell>{text}</s-table-cell>
+                </s-table-row>
+              ))}
+            </s-table-body>
+          </s-table>
         </s-stack>
       </s-section>
 

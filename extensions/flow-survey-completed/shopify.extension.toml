@@ -46,3 +46,20 @@ description = "A customer finished a post-purchase survey on the thank-you page.
     type = "single_line_text_field"
     key = "Discount code"
     description = "The reward code the customer received. Empty when no reward was given."
+
+    # Added in the second release. The app sends these with every event (Flow needs every field).
+
+    [[settings.fields]]
+    type = "boolean"
+    key = "Happy customer"
+    description = "True when the customer gave 4 or 5 stars or an NPS score of 9 or 10."
+
+    [[settings.fields]]
+    type = "boolean"
+    key = "Unhappy customer"
+    description = "True when the customer gave 1 or 2 stars or an NPS score of 0 to 6. Use it to alert your team."
+
+    [[settings.fields]]
+    type = "single_line_text_field"
+    key = "Rating summary"
+    description = "The rating in words, for emails, for example: 2 out of 5 stars, NPS 4 out of 10 (detractor). Empty when not asked."
