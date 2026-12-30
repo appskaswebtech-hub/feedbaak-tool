@@ -3,6 +3,7 @@ import { createRewardCode, orderBelongsToShop } from "../utils/reward.server";
 import { parseReward, rewardIsLive } from "../utils/reward";
 import { authenticate } from "../shopify.server";
 import { queueKlaviyoSync } from "../utils/klaviyo.server";
+import { queueSurveyAutomations } from "../utils/automation.server";
 
 const prisma = new PrismaClient();
 
@@ -177,12 +178,16 @@ export async function loader({ request }) {
         console.log("✅ Created new record for orderId:", orderId, "shop:", shop);
       }
 
+      // The checkout session token is checked at most once per request (reward and automations share it)
+      const shopHost = String(shop).toLowerCase();
+      let tokenShopPromise = null;
+      const getTokenShop = () => (tokenShopPromise ??= verifiedCheckoutShop(request, token));
+
       // Survey finished: hand out the reward code. One per order, only from a verified checkout of this shop,
       // and only for this shop's real orders.
       let discountCode = record?.discountCode ?? null;
       if (complete && !discountCode && validAnswers.length > 0 && rewardIsLive(parseReward(survey.reward))) {
-        const tokenShop = await verifiedCheckoutShop(request, token);
-        const shopHost = String(shop).toLowerCase();
+        const tokenShop = await getTokenShop();
         if (!tokenShop || (tokenShop.dest !== shopHost && tokenShop.iss !== shopHost)) {
           console.warn("[reward] no code: checkout session token missing or for another shop", { shop, hasToken: Boolean(token), tokenShop });
         } else if (!(await orderBelongsToShop(shop, orderId))) {
@@ -202,6 +207,15 @@ export async function loader({ request }) {
 
       // Survey finished: send it to the shop's Klaviyo, if connected (in the background, after the reward is saved)
       if (complete && validAnswers.length > 0) queueKlaviyoSync({ shop, recordId: record.id });
+
+      // Survey finished: answer tags and the Shopify Flow trigger, only for a verified checkout of this shop
+      // (the order itself is checked again in the background)
+      if (complete && validAnswers.length > 0 && token) {
+        const tokenShop = await getTokenShop();
+        if (tokenShop && (tokenShop.dest === shopHost || tokenShop.iss === shopHost)) {
+          queueSurveyAutomations({ shop, recordId: record.id, orderId });
+        }
+      }
 
       return new Response(
         JSON.stringify({

@@ -146,7 +146,7 @@ export default function AnalyticsDashboard() {
       <s-button slot="primary-action" variant="primary" icon="plus" disabled={bool(hasReachedLimit)} onClick={goCreate}>
         {t("create_new_survey")}
       </s-button>
-      <s-button slot="secondary-actions" variant="secondary" onClick={() => navigate("/app/billing")}>
+      <s-button slot="secondary-actions" variant="secondary" onClick={() => navigate("/app/settings/plan")}>
         {t("manage_plan")}
       </s-button>
 
@@ -169,7 +169,7 @@ export default function AnalyticsDashboard() {
         </s-query-container>
         {planName !== "advanced" && (
           <s-box paddingBlockStart="base">
-            <s-button variant="secondary" icon="arrow-up-right" onClick={() => navigate("/app/billing")}>{t("upgrade_for_more")}</s-button>
+            <s-button variant="secondary" icon="arrow-up-right" onClick={() => navigate("/app/settings/plan")}>{t("upgrade_for_more")}</s-button>
           </s-box>
         )}
       </s-section>

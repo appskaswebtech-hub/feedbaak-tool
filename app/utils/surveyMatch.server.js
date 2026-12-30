@@ -2,6 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { unauthenticated } from "../shopify.server";
 import { getSurveyStatus } from "./surveyStatus";
 import { parseReward, rewardIsLive } from "./reward";
+import { canShuffle, shuffleAnswers } from "./shuffle";
 
 const prisma = new PrismaClient();
 
@@ -51,7 +52,9 @@ export function publicSurvey(survey) {
       isTextBox: q.isTextBox,
       questionType: q.questionType,
       branchRules: parseJson(q.branchRules) ?? [],
-      answers: q.answers.map((a) => ({ id: a.id, text: a.text, haveTextBox: a.haveTextBox })),
+      // A new random order for every customer when the merchant turned on "Shuffle answer order"
+      answers: (q.shuffleOptions && canShuffle(q) ? shuffleAnswers(q.answers) : q.answers)
+        .map((a) => ({ id: a.id, text: a.text, haveTextBox: a.haveTextBox })),
     })),
   };
 }

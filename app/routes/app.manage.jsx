@@ -238,7 +238,7 @@ export default function Manage() {
         </s-button>
       ) : (
         // Export is a Pro feature: the button leads to the plans
-        <s-button slot="primary-action" variant="secondary" icon="lock" onClick={() => navigate("/app/billing")}>
+        <s-button slot="primary-action" variant="secondary" icon="lock" onClick={() => navigate("/app/settings/plan")}>
           {`${t("fb_export_btn")} (Pro)`}
         </s-button>
       )}

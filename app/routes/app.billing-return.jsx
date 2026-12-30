@@ -82,8 +82,8 @@ export default function BillingReturnPage() {
   const t          = getT(uiLangIso);
 
   const billingUrl = uiLanguage === "default"
-    ? "/app/billing"
-    : `/app/billing?lang=${uiLanguage}`;
+    ? "/app/settings/plan"
+    : `/app/settings/plan?lang=${uiLanguage}`;
 
   useEffect(() => {
     const timer = setTimeout(() => navigate(billingUrl), 5000);

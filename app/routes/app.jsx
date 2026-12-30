@@ -31,16 +31,15 @@ export default function App() {
   return (
     <AppProvider isEmbeddedApp apiKey={apiKey}>
       <script src={POLARIS_WC_URL} />
-      {/* App Bridge navigation. A click emits "shopify:navigate", which AppProvider turns into Remix navigation. */}
+      {/* App Bridge navigation. A click emits "shopify:navigate", which AppProvider turns into Remix navigation.
+          Four sections, most used first. Sub-pages live under their section's path (/app/reports/...,
+          /app/settings/...) so the admin highlights the right item, and each sub-page has a breadcrumb back. */}
       <s-app-nav>
         <s-link href="/app" rel="home">Home</s-link>
         <s-link href="/app/analytics">Surveys</s-link>
         <s-link href="/app/manage">Responses</s-link>
-        <s-link href="/app/visualize">Reports</s-link>
-        <s-link href="/app/attribution">Attribution</s-link>
-        <s-link href="/app/insights">AI insights</s-link>
-        <s-link href="/app/integrations">Integrations</s-link>
-        <s-link href="/app/billing">Plans</s-link>
+        <s-link href="/app/reports">Analytics</s-link>
+        <s-link href="/app/settings">Settings</s-link>
       </s-app-nav>
       <Outlet />
     </AppProvider>

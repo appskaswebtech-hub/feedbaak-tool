@@ -252,7 +252,7 @@ export default function DashboardIndex() {
             </s-stack>
             <s-text color="subdued">{questionsText}</s-text>
             <s-text color="subdued">{shop}</s-text>
-            <s-button variant="secondary" onClick={() => navigate("/app/billing")}>{t("manage_plan")}</s-button>
+            <s-button variant="secondary" onClick={() => navigate("/app/settings/plan")}>{t("manage_plan")}</s-button>
           </s-stack>
         </s-box>
       </s-section>
@@ -284,8 +284,8 @@ export default function DashboardIndex() {
             )}
             <s-stack direction="inline">
               {attributionAllowed
-                ? <s-button variant="secondary" icon="chart-donut" onClick={() => navigate("/app/attribution")}>View attribution</s-button>
-                : <s-button variant="secondary" onClick={() => navigate("/app/billing")}>See plans</s-button>}
+                ? <s-button variant="secondary" icon="chart-donut" onClick={() => navigate("/app/reports/attribution")}>View attribution</s-button>
+                : <s-button variant="secondary" onClick={() => navigate("/app/settings/plan")}>See plans</s-button>}
             </s-stack>
           </s-stack>
         </s-box>
@@ -296,8 +296,8 @@ export default function DashboardIndex() {
           <s-stack gap="small-200">
             <s-button variant="tertiary" onClick={() => navigate("/app/analytics")}>Manage surveys</s-button>
             <s-button variant="tertiary" onClick={() => navigate("/app/manage")}>Read responses</s-button>
-            <s-button variant="tertiary" onClick={() => navigate("/app/visualize")}>View reports</s-button>
-            <s-button variant="tertiary" onClick={() => navigate("/app/attribution")}>Marketing attribution</s-button>
+            <s-button variant="tertiary" onClick={() => navigate("/app/reports/surveys")}>View reports</s-button>
+            <s-button variant="tertiary" onClick={() => navigate("/app/reports/attribution")}>Marketing attribution</s-button>
             <s-button variant="tertiary" icon="external" href={checkoutEditorUrl} target="_blank">Open checkout editor</s-button>
           </s-stack>
         </s-box>

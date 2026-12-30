@@ -295,6 +295,8 @@ export const action = async ({ request }) => {
         isSingle:        !special && !q.isConditional && !q.isTextBox && !q.isMultiChoice,
         questionType:    special ? q.questionType : null,
         branchRules:     rules.length > 0 && !q.isMultiChoice && !q.isTextBox ? JSON.stringify(rules) : null,
+        // Single and multiple choice only
+        shuffleOptions:  !special && !q.isConditional && !q.isTextBox && q.shuffleOptions === true,
         conditionAnswer: null,
         answers: { create: answers },
       };
@@ -367,6 +369,7 @@ export default function CreateSurvey() {
       isSingle:      !q.isConditional && !q.isMultiChoice && !q.isTextBox && !q.questionType,
       questionType:  q.questionType || null,
       branchRules:   parseRules(q.branchRules),
+      shuffleOptions: q.shuffleOptions === true,
       options: (q.isTextBox || q.questionType) ? [{ text: "" }] : q.answers.map((a) => ({ text: a.text, haveTextBox: a.haveTextBox || false })),
     }));
   });
@@ -477,6 +480,7 @@ export default function CreateSurvey() {
     if (kind === "conditional") q.options = [{ text: condLabels.yes, haveTextBox: false }, { text: condLabels.no, haveTextBox: false }];
     else if (!q.options || q.options.length === 0) q.options = [{ text: "" }];
     q.branchRules = []; // rules depend on the answers, so start fresh
+    if (kind !== "single" && kind !== "multi") q.shuffleOptions = false;
     u[index] = q; setQuestions(u); clearValidation();
   };
 
@@ -647,7 +651,7 @@ export default function CreateSurvey() {
         <s-banner tone={actionData.limitReached ? "warning" : "critical"} heading={actionData.limitReached ? "Plan limit reached" : "Could not save the survey"}>
           {actionData.error}
           {actionData.limitReached && (
-            <s-button slot="secondary-actions" variant="secondary" onClick={() => navigate("/app/billing")}>{t("upgrade_for_more")}</s-button>
+            <s-button slot="secondary-actions" variant="secondary" onClick={() => navigate("/app/settings/plan")}>{t("upgrade_for_more")}</s-button>
           )}
         </s-banner>
       )}
@@ -729,7 +733,7 @@ export default function CreateSurvey() {
           {hasReachedQLimit && questionLimit !== null && (
             <s-banner tone="warning">
               {t("question_limit_reached", { limit: questionLimit, plan: PLAN_LABELS[planName] })}
-              <s-button slot="secondary-actions" variant="secondary" onClick={() => navigate("/app/billing")}>{t("upgrade_for_more")}</s-button>
+              <s-button slot="secondary-actions" variant="secondary" onClick={() => navigate("/app/settings/plan")}>{t("upgrade_for_more")}</s-button>
             </s-banner>
           )}
 
@@ -802,6 +806,13 @@ export default function CreateSurvey() {
                           <s-box>
                             <s-button variant="tertiary" icon="plus" disabled={bool(isSubmitting)} onClick={() => handleAddOption(index)}>{t("add_option")}</s-button>
                           </s-box>
+                          <Checkbox
+                            label="Shuffle answer order"
+                            details={'Each customer sees the answers in a different order, so the first answer is not picked just because it comes first. Answers with a text box and "Other" or "None" stay last.'}
+                            checked={question.shuffleOptions === true}
+                            onChange={(on) => handleInputChange(index, "shuffleOptions", on === true)}
+                            disabled={isSubmitting}
+                          />
                         </>
                       )}
                     </s-stack>
@@ -950,7 +961,7 @@ export default function CreateSurvey() {
       {showsOnThankYou && !designAllowed && (
         <s-banner tone="info" heading="Thank-you page design and texts are on the Pro plan">
           Change the colors, styles and every text of the survey on the thank-you page. Your survey keeps its current look until then.
-          <s-button slot="secondary-actions" variant="secondary" onClick={() => navigate("/app/billing")}>See plans</s-button>
+          <s-button slot="secondary-actions" variant="secondary" onClick={() => navigate("/app/settings/plan")}>See plans</s-button>
         </s-banner>
       )}
       {showsOnThankYou && (
@@ -1017,7 +1028,7 @@ export default function CreateSurvey() {
           {rewardOnPlan === false && !reward.enabled && (
             <s-banner tone="info" heading="Rewards on more surveys are on the Pro plan">
               {`The ${PLAN_LABELS[planName] ?? planName} plan gives a reward discount code on 1 survey, and another survey already has one. Upgrade to Pro to add rewards to every survey.`}
-              <s-button slot="secondary-actions" variant="secondary" onClick={() => navigate("/app/billing")}>See plans</s-button>
+              <s-button slot="secondary-actions" variant="secondary" onClick={() => navigate("/app/settings/plan")}>See plans</s-button>
             </s-banner>
           )}
 
@@ -1103,7 +1114,7 @@ export default function CreateSurvey() {
               <s-badge tone={planName === "free" ? "neutral" : "success"}>{questionLimit === null ? t("unlimited_questions") : `${questionLimit} ${t("questions_per_survey_label")}`}</s-badge>
             </s-stack>
             <s-text color="subdued">{shop}</s-text>
-            <s-button variant="secondary" onClick={() => navigate("/app/billing")}>{t("manage_plan")}</s-button>
+            <s-button variant="secondary" onClick={() => navigate("/app/settings/plan")}>{t("manage_plan")}</s-button>
           </s-stack>
         </s-box>
       </s-section>

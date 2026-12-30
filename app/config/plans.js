@@ -16,6 +16,7 @@ export const PLANS = {
     checkoutDesign: false,   // thank-you page design and texts editor
     attribution:   false,    // marketing attribution report
     exportResponses: false,  // download responses as Excel, CSV or JSON
+    answerTags:    false,    // survey answers as order and customer tags (Settings > Automations)
     aiInsightsPerDay: 0,     // AI insight reports a store can create per day
     trialDays:     0,
   },
@@ -30,6 +31,7 @@ export const PLANS = {
     checkoutDesign: true,
     attribution:   true,
     exportResponses: true,
+    answerTags:    true,
     aiInsightsPerDay: 0,     // AI insights are on Advanced only
     trialDays:     0,
   },
@@ -44,6 +46,7 @@ export const PLANS = {
     checkoutDesign: true,
     attribution:   true,
     exportResponses: true,
+    answerTags:    true,
     aiInsightsPerDay: 5,
     trialDays:     0,
   },
@@ -69,7 +72,7 @@ export function klaviyoAllowed(planName) {
   return planFor(planName).klaviyo === true;
 }
 
-// Pro features by key: "checkoutDesign", "attribution", "exportResponses", "klaviyo".
+// Pro features by key: "checkoutDesign", "attribution", "exportResponses", "klaviyo", "answerTags".
 export function planAllows(planName, feature) {
   return planFor(planName)[feature] === true;
 }
@@ -89,6 +92,7 @@ export const PLAN_FEATURES = {
     "All question types, skip logic and 5 languages",
     "Suggested questions in 5 languages",
     "Responses and reports: charts, ratings and NPS",
+    "Shopify Flow trigger",
   ],
   pro: [
     "Everything in Free",
@@ -98,6 +102,7 @@ export const PLAN_FEATURES = {
     "Marketing attribution report",
     "Export responses (Excel, CSV, JSON)",
     "Klaviyo integration",
+    "Order and customer tags from answers",
   ],
   advanced: [
     "Everything in Pro",

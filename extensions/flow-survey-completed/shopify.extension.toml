@@ -1,0 +1,48 @@
+# Shopify Flow trigger: "Survey completed".
+# The app sends it (flowTriggerReceive, handle below) when a customer finishes a survey on the
+# thank-you page, and only for shops with an enabled workflow that uses it (lifecycle callback).
+# Docs: https://shopify.dev/docs/apps/build/flow/triggers/reference
+# The handle and the field keys must not change once deployed: the app sends exactly these keys
+# (app/utils/automation.js, FLOW_TRIGGER_HANDLE and buildFlowPayload).
+
+[[extensions]]
+uid = "f3731e2f-dda9-b796-7a2f-1e2ac6a9dbb57ca037b5"
+name = "Survey completed"
+type = "flow_trigger"
+handle = "survey-completed"
+description = "A customer finished a post-purchase survey on the thank-you page. Use the answers to tag customers, alert your team or start follow-ups."
+
+  [settings]
+
+    [[settings.fields]]
+    type = "order_reference"
+
+    [[settings.fields]]
+    type = "single_line_text_field"
+    key = "Survey title"
+    description = "The name of the survey the customer answered."
+
+    [[settings.fields]]
+    type = "single_line_text_field"
+    key = "Answers"
+    description = "Every question and answer, for example: How did you hear about us?: Instagram | How was your experience?: 5"
+
+    [[settings.fields]]
+    type = "single_line_text_field"
+    key = "Marketing channel"
+    description = "The answer to the How did you hear about us? question. Empty when the survey has no such question."
+
+    [[settings.fields]]
+    type = "number_decimal"
+    key = "Star rating"
+    description = "The star rating from 1 to 5. 0 when the survey has no star rating question."
+
+    [[settings.fields]]
+    type = "single_line_text_field"
+    key = "NPS group"
+    description = "promoter (9-10), passive (7-8) or detractor (0-6). Empty when the survey has no NPS question."
+
+    [[settings.fields]]
+    type = "single_line_text_field"
+    key = "Discount code"
+    description = "The reward code the customer received. Empty when no reward was given."

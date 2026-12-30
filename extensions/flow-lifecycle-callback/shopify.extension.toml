@@ -1,0 +1,12 @@
+# Shopify Flow trigger lifecycle callback.
+# Flow calls the app (app/routes/flow.lifecycle.jsx) when a merchant turns a workflow that uses the
+# "Survey completed" trigger on or off, so the app only sends the trigger to shops that use it.
+# Docs: https://shopify.dev/docs/apps/build/flow/track-lifecycle-events
+# A relative url is joined to the app's application_url (HTTPS) when the app is deployed.
+
+[[extensions]]
+uid = "19c8783e-de4f-3123-3392-0fd1944315216bbf866a"
+name = "Survey completed lifecycle"
+handle = "survey-completed-lifecycle"
+type = "flow_trigger_lifecycle_callback"
+url = "/flow/lifecycle"

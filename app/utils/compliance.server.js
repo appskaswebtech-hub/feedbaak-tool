@@ -73,6 +73,17 @@ export async function handleShopRedact(db, shop) {
   } catch (error) {
     console.error("[webhook] shop/redact: could not delete insights:", error?.message || error);
   }
+  // Automation settings and run history. Separate for the same reason.
+  let automations = 0;
+  try {
+    const [settings, runs] = await db.$transaction([
+      db.shopAutomation.deleteMany({ where: { shop } }),
+      db.automationRun.deleteMany({ where: { shop } }),
+    ]);
+    automations = settings.count + runs.count;
+  } catch (error) {
+    console.error("[webhook] shop/redact: could not delete automations:", error?.message || error);
+  }
   return {
     skipped: false,
     answers: answers.count,
@@ -83,5 +94,6 @@ export async function handleShopRedact(db, shop) {
     plans: plans.count,
     integrations,
     insights,
+    automations,
   };
 }

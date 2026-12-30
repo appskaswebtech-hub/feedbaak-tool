@@ -74,6 +74,7 @@ model Question {
   conditionAnswer String?
   questionType    String?   // null (choice/text) | rating | nps
   branchRules     String?   @db.Text // JSON: [{ op, value, goTo }] goTo = question number or "end"
+  shuffleOptions  Boolean   @default(false) // choice questions: show the answers in a random order
 
   @@index([surveyId])
 }
@@ -160,6 +161,38 @@ model SurveyInsight {
   result        String   @db.LongText
   model         String?
   createdAt     DateTime @default(now())
+
+  @@index([shop, createdAt])
+}
+
+// ─── Automations (Settings > Automations) ─────────────────────
+// One row per shop. Tags: survey answers become tags on the order and/or the customer (Pro).
+// Flow: Shopify tells the app (lifecycle callback) when a workflow uses the "Survey completed"
+// trigger; the trigger is only sent while flowEnabled is true.
+model ShopAutomation {
+  id           Int       @id @default(autoincrement())
+  shop         String    @unique
+  tagOrders    Boolean   @default(false)
+  tagCustomers Boolean   @default(false)
+  tagPrefix    String    @default("Survey")
+  flowEnabled  Boolean   @default(false)
+  flowEventAt  DateTime? // timestamp of the last lifecycle callback applied
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+// One row per finished survey response the automations ran for. The unique recordId makes a
+// response run once, even when the last submit arrives twice.
+model AutomationRun {
+  id             Int      @id @default(autoincrement())
+  shop           String
+  recordId       Int      @unique // ApiProxyData.id
+  orderTagged    Boolean  @default(false)
+  customerTagged Boolean  @default(false)
+  flowSent       Boolean  @default(false)
+  tagCount       Int      @default(0)
+  error          String?  @db.Text
+  createdAt      DateTime @default(now())
 
   @@index([shop, createdAt])
 }
