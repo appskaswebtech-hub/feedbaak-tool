@@ -11,7 +11,8 @@ import { getSurveyStatus, STATUS_BADGE } from "../utils/surveyStatus";
 import { bool, MetricCard } from "../components/polaris";
 import { listChoiceQuestions, collectResponses, summarize, periodStart } from "../utils/attribution";
 
-import { MAX_SURVEYS, PLAN_LABELS, planAllows, questionLimitFor } from "../config/plans";
+import { MAX_SURVEYS, PLAN_LABELS, PLANS, formatPrice, planAllows, questionLimitFor } from "../config/plans";
+import { getPriceDrop } from "../utils/billing.server";
 
 const prisma = new PrismaClient();
 
@@ -26,7 +27,7 @@ const statusTone = (status) => {
 
 // ─── LOADER ───────────────────────────────────────────────────
 export const loader = async ({ request }) => {
-  const { session } = await authenticate.admin(request);
+  const { admin, session } = await authenticate.admin(request);
   const shop = session.shop;
 
   const shopPlan = await getShopPlanFromDB(shop);
@@ -74,7 +75,15 @@ export const loader = async ({ request }) => {
     console.error("Home attribution summary failed:", error?.message || error);
   }
 
+  // Paying shops still billed an older, higher price see a short note (Free shops: no Shopify call)
+  let priceDrop = null;
+  if (PLANS[planName]?.price > 0) {
+    const drop = await getPriceDrop(admin, planName);
+    if (drop?.state === "available") priceDrop = { plan: drop.plan, oldPrice: drop.oldPrice, newPrice: drop.newPrice };
+  }
+
   return json({
+    priceDrop,
     attribution,
     attributionAllowed,
     blockSeen: !!setupRow?.blockSeenAt,
@@ -91,7 +100,7 @@ export const loader = async ({ request }) => {
 export default function DashboardIndex() {
   const {
     surveys, shop, planName, questionLimit,
-    maxSurveys, blockSeen, hasResponses, responseCount, attribution, attributionAllowed,
+    maxSurveys, blockSeen, hasResponses, responseCount, attribution, attributionAllowed, priceDrop,
   } = useLoaderData();
 
   const navigate = useNavigate();
@@ -138,6 +147,13 @@ export default function DashboardIndex() {
       <s-button slot="primary-action" variant="primary" icon="plus" disabled={bool(hasReachedLimit)} onClick={goCreate}>
         {t("create_new_survey")}
       </s-button>
+
+      {priceDrop && (
+        <s-banner tone="success" heading={`Good news: your ${PLAN_LABELS[priceDrop.plan] ?? priceDrop.plan} plan now costs ${formatPrice(priceDrop.newPrice)} a month`} dismissible>
+          {`You're billed ${formatPrice(priceDrop.oldPrice)} today. Switch on the Plans page; the new price starts at your next billing date.`}
+          <s-button slot="secondary-actions" onClick={() => navigate("/app/settings/plan")}>See the new price</s-button>
+        </s-banner>
+      )}
 
       {hasReachedLimit && (
         <s-banner tone="warning" heading={`${t("max_survey_limit")} (${maxSurveys}/${maxSurveys})`}>

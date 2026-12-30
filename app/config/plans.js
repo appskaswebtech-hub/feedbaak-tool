@@ -23,7 +23,7 @@ export const PLANS = {
   pro: {
     name:          "pro",
     label:         "Pro",
-    price:         10,
+    price:         2.99,     // USD every 30 days (was 10 until 2026-12-30)
     surveyLimit:   MAX_SURVEYS,
     questionLimit: 10,
     rewardSurveys: Infinity,
@@ -38,7 +38,7 @@ export const PLANS = {
   advanced: {
     name:          "advanced",
     label:         "Advanced",
-    price:         17,
+    price:         4.99,     // USD every 30 days (was 17 until 2026-12-30)
     surveyLimit:   MAX_SURVEYS,
     questionLimit: Infinity,
     rewardSurveys: Infinity,
@@ -53,6 +53,12 @@ export const PLANS = {
 };
 
 export const DEFAULT_PLAN = PLANS.free;
+
+/** "$2.99" for a USD amount; whole amounts keep their cents too ("$5.00"), as Shopify shows them. */
+export function formatPrice(amount) {
+  const n = Number(amount);
+  return `$${(Number.isFinite(n) ? n : 0).toFixed(2)}`;
+}
 
 export const PLAN_KEYS = Object.keys(PLANS); // ["free", "pro", "advanced"]
 
@@ -87,12 +93,13 @@ export const PLAN_FEATURES = {
   free: [
     "Up to 5 questions per survey",
     `Up to ${MAX_SURVEYS} surveys`,
-    "Reward discount code on 1 survey",
     "Thank-you page and storefront surveys",
     "All question types, skip logic and 5 languages",
+    "Shuffle answer order",
+    "Reward discount code on 1 survey",
     "Suggested questions in 5 languages",
     "Responses and reports: charts, ratings and NPS",
-    "Shopify Flow trigger",
+    "Shopify Flow trigger with ready-made workflows",
   ],
   pro: [
     "Everything in Free",
@@ -103,6 +110,7 @@ export const PLAN_FEATURES = {
     "Export responses (Excel, CSV, JSON)",
     "Klaviyo integration",
     "Order and customer tags from answers",
+    "Happy and unhappy customer tags",
   ],
   advanced: [
     "Everything in Pro",

@@ -7,9 +7,11 @@ import { json }      from "@remix-run/node";
 import { useEffect } from "react";
 import { useNavigate, useLoaderData, useSearchParams } from "@remix-run/react";
 import { authenticate } from "../shopify.server";
-import { PLANS }        from "../config/plans";
+import { PLANS, formatPrice } from "../config/plans";
 import { updateShopPlan } from "../utils/planUtils";
 import { getT, LANG_KEY_TO_ISO } from "../utils/translations";
+import { cancelScheduledOtherPlans, getPriceDrop } from "../utils/billing.server";
+import { formatBillingDate } from "../utils/billing";
 
 // ─── GraphQL: fetch the current active subscription from Shopify ───
 const ACTIVE_SUBSCRIPTION_QUERY = `#graphql
@@ -48,12 +50,27 @@ export const loader = async ({ request }) => {
 
       console.log(`[billing-return] ✅ Plan updated → ${planKey} for ${shop}`);
 
+      // Back from "switch to the new price": the old charge runs until the next billing date,
+      // so check that the new one was really approved before saying so.
+      let priceSwitch = null;
+      if (new URL(request.url).searchParams.get("switch") === "1") {
+        const drop = await getPriceDrop(admin, planKey);
+        priceSwitch = drop?.state === "scheduled"
+          ? { ok: true, newPrice: formatPrice(drop.newPrice), startsOn: formatBillingDate(drop.startsAt) }
+          : { ok: !drop }; // no drop left: the plan already has the current price
+        console.log(`[billing-return] price switch for ${shop}: ${drop?.state ?? "current price"}`);
+      } else {
+        // A new plan was chosen: an earlier price switch for the old plan must not start later on
+        await cancelScheduledOtherPlans(admin, planKey);
+      }
+
       return json({
         ok:   true,
         plan: {
           name:  planKey,
           label: planMeta?.label ?? planKey,
         },
+        priceSwitch,
       });
     }
 
@@ -72,7 +89,7 @@ export const loader = async ({ request }) => {
 
 // ─── COMPONENT ────────────────────────────────────────────────────
 export default function BillingReturnPage() {
-  const { ok, plan } = useLoaderData();
+  const { ok, plan, priceSwitch } = useLoaderData();
   const navigate     = useNavigate();
   const [searchParams] = useSearchParams();
 
@@ -94,7 +111,19 @@ export default function BillingReturnPage() {
     <s-page heading="Plans">
       <s-section>
         <s-stack gap="base" alignItems="center">
-          {ok && plan ? (
+          {priceSwitch ? (
+            priceSwitch.ok ? (
+              <s-banner tone="success" heading="Your new price is set">
+                {priceSwitch.newPrice
+                  ? `You keep the ${plan?.label ?? "same"} plan. From ${priceSwitch.startsOn || "your next billing date"} you pay ${priceSwitch.newPrice} a month.`
+                  : `Your ${plan?.label ?? ""} plan uses the current price.`}
+              </s-banner>
+            ) : (
+              <s-banner tone="warning" heading="Your price was not changed">
+                The new charge was not approved, so you keep your current plan and price. You can switch again from the Plans page.
+              </s-banner>
+            )
+          ) : ok && plan ? (
             <s-banner tone="success" heading={t("billing_return_success")}>
               {t("billing_return_now_on", { plan: plan.label ?? plan.name })}
             </s-banner>
