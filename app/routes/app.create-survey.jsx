@@ -895,7 +895,7 @@ export default function CreateSurvey() {
                       <s-heading>{`${t("question_label")} ${index + 1}`}</s-heading>
                       <s-badge tone={kindBadge.tone}>{kindBadge.label}</s-badge>
                     </s-stack>
-                    <s-button variant="tertiary" tone="critical" icon="delete" accessibilityLabel={t("remove_question")} disabled={bool(isSubmitting)} onClick={() => handleRemoveQuestion(index)} />
+                    <s-button variant="secondary" tone="critical" icon="delete" accessibilityLabel={t("remove_question")} disabled={bool(isSubmitting)} onClick={() => handleRemoveQuestion(index)} />
                   </s-stack>
 
                   <Select label={t("question_type")} options={KIND_OPTIONS} value={kind} onChange={(v) => setQuestionKind(index, v)} disabled={isSubmitting} />
@@ -936,11 +936,11 @@ export default function CreateSurvey() {
                                   disabled={isSubmitting}
                                 />
                               </s-box>
-                              <s-button variant="tertiary" icon="x" accessibilityLabel={t("remove_option")} disabled={bool(isSubmitting || question.options.length <= 1)} onClick={() => handleRemoveOption(index, oIdx)} />
+                              <s-button variant="secondary" icon="x" accessibilityLabel={t("remove_option")} disabled={bool(isSubmitting || question.options.length <= 1)} onClick={() => handleRemoveOption(index, oIdx)} />
                             </s-stack>
                           ))}
                           <s-box>
-                            <s-button variant="tertiary" icon="plus" disabled={bool(isSubmitting)} onClick={() => handleAddOption(index)}>{t("add_option")}</s-button>
+                            <s-button variant="secondary" icon="plus" disabled={bool(isSubmitting)} onClick={() => handleAddOption(index)}>{t("add_option")}</s-button>
                           </s-box>
                           <Checkbox
                             label="Shuffle answer order"
@@ -996,7 +996,7 @@ export default function CreateSurvey() {
                                 value={String(rule.goTo)}
                                 onChange={(v) => handleUpdateRule(index, ri, { goTo: v === "end" ? "end" : Number(v) })}
                               />
-                              <s-button variant="tertiary" tone="critical" icon="delete" accessibilityLabel="Remove rule" onClick={() => handleRemoveRule(index, ri)} />
+                              <s-button variant="secondary" tone="critical" icon="delete" accessibilityLabel="Remove rule" onClick={() => handleRemoveRule(index, ri)} />
                             </s-grid>
                           </s-query-container>
                         ))}
@@ -1287,7 +1287,7 @@ export default function CreateSurvey() {
               )}
               <s-stack direction="inline" gap="small-200" alignItems="center" justifyContent="space-between">
                 <s-text type="strong">{t("selected_of", { sel: selectedSuggestions.length, total: aiSuggestions.length })}</s-text>
-                <s-button variant="tertiary" onClick={handleSelectAll}>
+                <s-button variant="secondary" onClick={handleSelectAll}>
                   {selectedSuggestions.length === aiSuggestions.length ? t("deselect_all") : t("select_all")}
                 </s-button>
               </s-stack>

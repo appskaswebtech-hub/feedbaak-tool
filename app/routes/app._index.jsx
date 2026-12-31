@@ -221,7 +221,7 @@ export default function DashboardIndex() {
           <s-stack gap="small-200">
             <s-stack direction="inline" gap="small-200" alignItems="center" justifyContent="space-between">
               <s-text>{allDone ? "All steps completed. Your survey is live." : `${doneCount} of ${steps.length} steps completed`}</s-text>
-              {allDone && <s-button variant="tertiary" icon="hide" onClick={() => setHidden(true)}>Hide guide</s-button>}
+              {allDone && <s-button variant="secondary" icon="hide" onClick={() => setHidden(true)}>Hide guide</s-button>}
             </s-stack>
             <s-progress value={doneCount} max={steps.length} tone={allDone ? "success" : undefined} accessibilityLabel="Setup progress" />
           </s-stack>
@@ -257,7 +257,7 @@ export default function DashboardIndex() {
                       </s-button>
                     )}
                     {step.manual && (
-                      <s-button variant="tertiary" onClick={() => toggleManual(step.n)}>
+                      <s-button variant="secondary" onClick={() => toggleManual(step.n)}>
                         {step.done ? t("guide_mark_not_done") : t("guide_mark_done")}
                       </s-button>
                     )}
@@ -311,7 +311,7 @@ export default function DashboardIndex() {
                     <s-table-cell><s-badge tone={statusTone(status)}>{STATUS_BADGE[status]?.label ?? status}</s-badge></s-table-cell>
                     <s-table-cell>{survey.questions?.length || 0}</s-table-cell>
                     <s-table-cell>
-                      <s-button variant="tertiary" icon="edit" onClick={() => navigate(`/app/create-survey?edit=${survey.id}`)}>Edit</s-button>
+                      <s-button variant="secondary" icon="edit" onClick={() => navigate(`/app/create-survey?edit=${survey.id}`)}>Edit</s-button>
                     </s-table-cell>
                   </s-table-row>
                 );
@@ -321,7 +321,7 @@ export default function DashboardIndex() {
         )}
         {surveys.length > recent.length && (
           <s-box padding="base">
-            <s-button variant="tertiary" onClick={() => navigate("/app/analytics")}>{`View all ${surveys.length} surveys`}</s-button>
+            <s-button variant="secondary" onClick={() => navigate("/app/analytics")}>{`View all ${surveys.length} surveys`}</s-button>
           </s-box>
         )}
       </s-section>
@@ -374,13 +374,13 @@ export default function DashboardIndex() {
 
         <AsideCard heading="Quick links">
           <s-stack gap="small-200">
-            <s-button variant="tertiary" icon="clipboard-checklist" onClick={() => navigate("/app/analytics")}>Manage surveys</s-button>
-            <s-button variant="tertiary" icon="chat" onClick={() => navigate("/app/manage")}>Read responses</s-button>
-            <s-button variant="tertiary" icon="chart-vertical" onClick={() => navigate("/app/reports/surveys")}>View reports</s-button>
-            <s-button variant="tertiary" icon="chart-donut" onClick={() => navigate("/app/reports/attribution")}>Marketing attribution</s-button>
-            <s-button variant="tertiary" icon="external" href={checkoutEditorUrl} target="_blank">Open checkout editor</s-button>
-            <s-button variant="tertiary" icon="external" href={themeEditorUrl} target="_blank">Open theme editor</s-button>
-            {guideHidden && allDone && <s-button variant="tertiary" icon="view" onClick={() => setHidden(false)}>Show setup guide</s-button>}
+            <s-button variant="secondary" inlineSize="fill" icon="clipboard-checklist" onClick={() => navigate("/app/analytics")}>Manage surveys</s-button>
+            <s-button variant="secondary" inlineSize="fill" icon="chat" onClick={() => navigate("/app/manage")}>Read responses</s-button>
+            <s-button variant="secondary" inlineSize="fill" icon="chart-vertical" onClick={() => navigate("/app/reports/surveys")}>View reports</s-button>
+            <s-button variant="secondary" inlineSize="fill" icon="chart-donut" onClick={() => navigate("/app/reports/attribution")}>Marketing attribution</s-button>
+            <s-button variant="secondary" inlineSize="fill" icon="external" href={checkoutEditorUrl} target="_blank">Open checkout editor</s-button>
+            <s-button variant="secondary" inlineSize="fill" icon="external" href={themeEditorUrl} target="_blank">Open theme editor</s-button>
+            {guideHidden && allDone && <s-button variant="secondary" inlineSize="fill" icon="view" onClick={() => setHidden(false)}>Show setup guide</s-button>}
           </s-stack>
         </AsideCard>
       </Aside>

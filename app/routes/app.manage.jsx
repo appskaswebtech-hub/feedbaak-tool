@@ -269,7 +269,7 @@ export default function Manage() {
             {hasFilters && (
               <s-stack direction="inline" gap="small-200" alignItems="center">
                 <s-text color="subdued">{t("fb_showing", { filtered: filteredFeedbacks.length, total: processedFeedbacks.length })}</s-text>
-                <s-button variant="tertiary" onClick={clearAllFilters}>{t("fb_clear_filters")}</s-button>
+                <s-button variant="secondary" onClick={clearAllFilters}>{t("fb_clear_filters")}</s-button>
               </s-stack>
             )}
           </s-stack>
@@ -308,7 +308,7 @@ export default function Manage() {
                     <s-table-cell>
                       <s-stack direction="inline" gap="small-200">
                         <s-button variant="secondary" icon="view" accessibilityLabel={t("fb_view_details")} onClick={() => setSelectedFeedback(rawFeedback)}>{t("fb_view")}</s-button>
-                        <s-button variant="tertiary" tone="critical" icon="delete" accessibilityLabel={t("fb_delete_tooltip")} onClick={() => setDeleteConfirmId(id)} />
+                        <s-button variant="secondary" tone="critical" icon="delete" accessibilityLabel={t("fb_delete_tooltip")} onClick={() => setDeleteConfirmId(id)} />
                       </s-stack>
                     </s-table-cell>
                   </s-table-row>

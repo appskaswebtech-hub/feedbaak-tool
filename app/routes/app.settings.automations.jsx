@@ -109,7 +109,7 @@ function CopyBox({ label, text, shopify }) {
     <s-stack gap="small-200">
       <s-stack direction="inline" justifyContent="space-between" alignItems="center">
         <s-text type="strong">{label}</s-text>
-        <s-button variant="tertiary" icon="clipboard" onClick={copy} accessibilityLabel={`Copy ${label.toLowerCase()}`}>Copy</s-button>
+        <s-button variant="secondary" icon="clipboard" onClick={copy} accessibilityLabel={`Copy ${label.toLowerCase()}`}>Copy</s-button>
       </s-stack>
       <s-box padding="small-200" background="subdued" borderRadius="base">
         <div style={{ whiteSpace: "pre-wrap", fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", fontSize: "13px", lineHeight: "20px", userSelect: "all" }}>{text}</div>

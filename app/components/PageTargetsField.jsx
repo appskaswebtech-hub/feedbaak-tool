@@ -59,7 +59,7 @@ function ItemRow({ type, item, disabled, onRemove }) {
           ? <s-thumbnail src={item.image || undefined} alt={item.title} size="small-200" />
           : <s-icon type={SPECIFIC_COPY[type].icon} tone="neutral" />}
         <s-text>{label}</s-text>
-        <s-button variant="tertiary" icon="x" accessibilityLabel={`Remove ${label}`} disabled={bool(disabled)} onClick={onRemove} />
+        <s-button variant="secondary" icon="x" accessibilityLabel={`Remove ${label}`} disabled={bool(disabled)} onClick={onRemove} />
       </s-grid>
     </s-box>
   );

@@ -221,9 +221,9 @@ export default function AnalyticsDashboard() {
                         >
                           {isOff ? "Turn on" : "Turn off"}
                         </s-button>
-                        <s-button variant="tertiary" icon="view" accessibilityLabel={`${t("view_survey")}: ${survey.title}`} onClick={() => setActiveSurvey(survey)} />
-                        <s-button variant="tertiary" icon="edit" accessibilityLabel={`${t("edit_survey")}: ${survey.title}`} onClick={() => navigate(`/app/create-survey?edit=${survey.id}`)} />
-                        <s-button variant="tertiary" tone="critical" icon="delete" accessibilityLabel={`${t("delete_survey")}: ${survey.title}`} onClick={() => setSurveyToDelete(survey)} />
+                        <s-button variant="secondary" icon="view" accessibilityLabel={`${t("view_survey")}: ${survey.title}`} onClick={() => setActiveSurvey(survey)} />
+                        <s-button variant="secondary" icon="edit" accessibilityLabel={`${t("edit_survey")}: ${survey.title}`} onClick={() => navigate(`/app/create-survey?edit=${survey.id}`)} />
+                        <s-button variant="secondary" tone="critical" icon="delete" accessibilityLabel={`${t("delete_survey")}: ${survey.title}`} onClick={() => setSurveyToDelete(survey)} />
                       </s-stack>
                     </s-table-cell>
                   </s-table-row>
