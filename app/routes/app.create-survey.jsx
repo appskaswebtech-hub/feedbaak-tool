@@ -338,6 +338,33 @@ const KIND_BADGES = {
 
 const AI_TYPE_LABELS = { single: "Single choice", multiChoice: "Multiple choice", conditional: "Yes / No", textBox: "Text box" };
 
+const PLACEMENT_SHORT = { thankyou: "Thank-you page", storefront: "Storefront pages", both: "Both" };
+
+/** "What to do next" box shown after a template or "Create a custom survey" click */
+function NextSteps({ id, icon, heading, intro, steps, onHide }) {
+  // A plain div is the scroll target: <s-section> itself has no box of its own, so scrollIntoView
+  // on it does nothing. The margin keeps the section heading in view above the box.
+  return (
+    <div id={id} style={{ scrollMarginTop: 64 }}>
+    <s-box padding="base" borderRadius="base" border="base" background="subdued">
+      <s-stack gap="small-200">
+        <s-stack direction="inline" gap="small-200" alignItems="center" justifyContent="space-between">
+          <s-stack direction="inline" gap="small-200" alignItems="center">
+            <s-icon type={icon} tone="success" />
+            <s-heading>{heading}</s-heading>
+          </s-stack>
+          <s-button variant="tertiary" icon="x" accessibilityLabel="Hide these steps" onClick={onHide} />
+        </s-stack>
+        {intro && <s-text type="strong">{intro}</s-text>}
+        <s-ordered-list>
+          {steps.map((text) => <s-list-item key={text}>{text}</s-list-item>)}
+        </s-ordered-list>
+      </s-stack>
+    </s-box>
+    </div>
+  );
+}
+
 export default function CreateSurvey() {
   const {
     usedLanguages,
@@ -503,14 +530,54 @@ export default function CreateSurvey() {
   const handleUpdateRule = (qi, ri, patch) => updateRules(qi, (rules) => { rules[ri] = { ...rules[ri], ...patch }; return rules; });
   const handleRemoveRule = (qi, ri) => updateRules(qi, (rules) => rules.filter((_, i) => i !== ri));
 
+  // ── Guided start: after a template or "custom survey" the page scrolls to the right place
+  // and shows what to do next. `guide.n` changes on every click, so the scroll runs each time.
+  const [guide, setGuide] = useState(null); // { kind: "template" | "custom", name, n }
+  const [appliedTemplate, setAppliedTemplate] = useState(null); // key of the template in use
+  const templateSnapshot = useRef(null); // questions exactly as the template filled them in
+  useEffect(() => {
+    if (!guide || typeof window === "undefined") return undefined;
+    const targetId = guide.kind === "template" ? "guide-template" : "guide-custom";
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById(targetId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    // Custom survey: put the cursor in the title field once the scroll has settled
+    const timer = guide.kind === "custom" && !surveyTitle.trim()
+      ? window.setTimeout(() => { try { document.getElementById("survey-title")?.focus?.({ preventScroll: true }); } catch (_) { /* ignore */ } }, 500)
+      : null;
+    return () => { window.cancelAnimationFrame(frame); if (timer) window.clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guide?.n]);
+  const toast = (message) => { try { shopifyBridge.toast.show(message); } catch (_) { /* toast is optional */ } };
+
   // ── Templates ──
   const applyTemplate = (tpl) => {
     let qs = tpl.questions();
     if (questionLimit !== null) qs = qs.slice(0, questionLimit);
     qs = qs.map((q) => ({ ...q, branchRules: (q.branchRules || []).filter((r) => r.goTo === "end" || Number(r.goTo) <= qs.length) }));
     setQuestions(qs);
+    templateSnapshot.current = JSON.stringify(qs);
     if (!surveyTitle.trim()) setSurveyTitle(tpl.title);
     clearValidation();
+    setAppliedTemplate(tpl.key);
+    setGuide({ kind: "template", name: tpl.name, n: Date.now() });
+    toast(`Template added: ${tpl.name}`);
+  };
+
+  // ── Custom survey: start from an empty question. A template the merchant has not touched is
+  // cleared first (so "custom" really starts blank); anything they changed or wrote is kept.
+  const startCustom = () => {
+    const untouchedTemplate = appliedTemplate && templateSnapshot.current === JSON.stringify(questions);
+    const base = untouchedTemplate ? [] : questions;
+    if (untouchedTemplate) {
+      const tpl = SURVEY_TEMPLATES.find((x) => x.key === appliedTemplate);
+      if (tpl && surveyTitle === tpl.title) setSurveyTitle("");
+    }
+    setQuestions(base.length > 0 ? base : [{ text: "", options: [{ text: "" }], isSingle: true, questionType: null, branchRules: [] }]);
+    templateSnapshot.current = null;
+    setAppliedTemplate(null);
+    clearValidation();
+    setGuide({ kind: "custom", n: Date.now() });
   };
 
   // Pre-fill a template when opened with ?template=<key> (e.g. from the Attribution page). New surveys only.
@@ -661,37 +728,83 @@ export default function CreateSurvey() {
 
       {/* ── Templates ── */}
       {!isEditing && (
-        <s-section heading="Start from a template">
+        <s-section heading="Use a template or create a custom survey">
           <s-stack gap="base">
             <s-paragraph color="subdued">
-              {`Fills in the title and questions. You can change everything afterwards.${questionLimit !== null ? ` Your ${PLAN_LABELS[planName]} plan keeps the first ${questionLimit} question(s).` : ""}`}
+              {`Choose one way to start. A template fills in the title and questions for you, and you can change everything afterwards. Or create a custom survey and write your own questions.${questionLimit !== null ? ` Your ${PLAN_LABELS[planName]} plan keeps the first ${questionLimit} question(s).` : ""}`}
             </s-paragraph>
+
+            <s-text type="strong">Option 1: Use a ready-made template</s-text>
             <s-query-container>
               <s-grid gridTemplateColumns="@container (inline-size > 560px) 1fr 1fr, 1fr" gap="base">
-                {SURVEY_TEMPLATES.map((tpl, i) => (
-                  <s-box key={tpl.key} padding="base" borderRadius="base" border="base">
-                    <s-stack direction="inline" gap="base" alignItems="start">
-                      <s-icon type={TEMPLATE_ICONS[i % TEMPLATE_ICONS.length]} tone="info" />
-                      <s-stack gap="small-200">
-                        <s-text type="strong">{tpl.name}</s-text>
-                        <s-text color="subdued">{tpl.description}</s-text>
-                        <s-box>
-                          <s-button variant="secondary" disabled={bool(isSubmitting)} onClick={() => applyTemplate(tpl)}>Use this template</s-button>
-                        </s-box>
+                {SURVEY_TEMPLATES.map((tpl, i) => {
+                  const inUse = appliedTemplate === tpl.key;
+                  return (
+                    <s-box key={tpl.key} padding="base" borderRadius="base" border="base" background={inUse ? "subdued" : "base"}>
+                      <s-stack direction="inline" gap="base" alignItems="start">
+                        <s-icon type={TEMPLATE_ICONS[i % TEMPLATE_ICONS.length]} tone="info" />
+                        <s-stack gap="small-200">
+                          <s-stack direction="inline" gap="small-200" alignItems="center">
+                            <s-text type="strong">{tpl.name}</s-text>
+                            {inUse && <s-badge tone="success" icon="check">In use</s-badge>}
+                          </s-stack>
+                          <s-text color="subdued">{tpl.description}</s-text>
+                          <s-box>
+                            <s-button variant="secondary" disabled={bool(isSubmitting)} onClick={() => applyTemplate(tpl)}>
+                              {inUse ? "Use again (resets questions)" : "Use this template"}
+                            </s-button>
+                          </s-box>
+                        </s-stack>
                       </s-stack>
-                    </s-stack>
-                  </s-box>
-                ))}
+                    </s-box>
+                  );
+                })}
               </s-grid>
             </s-query-container>
+            {questions.length > 0 && !appliedTemplate && (
+              <s-text color="subdued">Using a template replaces the questions you have now.</s-text>
+            )}
+
+            <s-text type="strong">Option 2: Create a custom survey</s-text>
+            <s-box padding="base" borderRadius="base" border="base">
+              <s-stack direction="inline" gap="base" alignItems="start">
+                <s-icon type="edit" tone="info" />
+                <s-stack gap="small-200">
+                  <s-text type="strong">Write your own questions</s-text>
+                  <s-text color="subdued">
+                    Start with an empty question and build the survey step by step. Choose from single choice, multiple choice, Yes / No, text box, star rating and NPS questions.
+                  </s-text>
+                  <s-box>
+                    <s-button variant="secondary" icon="plus" disabled={bool(isSubmitting)} onClick={startCustom}>Create a custom survey</s-button>
+                  </s-box>
+                </s-stack>
+              </s-stack>
+            </s-box>
           </s-stack>
         </s-section>
       )}
 
       {/* ── Survey details ── */}
-      <s-section heading={t("survey_details")}>
+      <s-section id="survey-details" heading={t("survey_details")}>
         <s-stack gap="base">
+          {guide?.kind === "custom" && (
+            <NextSteps
+              id="guide-custom"
+              icon="edit"
+              heading="Create your custom survey"
+              intro="What to do next:"
+              onHide={() => setGuide(null)}
+              steps={[
+                'Survey title: a name only you see, for example "Post-purchase feedback". Customers don\'t see it.',
+                "Questions: write your first question below and pick its type. Choice questions need answer options. Click Add question for more.",
+                "Optional: use Skip logic to send customers to a later question, or end the survey, based on their answer.",
+                `Where to show (now: ${PLACEMENT_SHORT[placement] ?? placement}), Who sees this survey and Reward: set them further down the page.`,
+                "Click Save survey. Then follow the setup guide on Home to show it to customers.",
+              ]}
+            />
+          )}
           <TextField
+            id="survey-title"
             label={t("survey_title_label")}
             name="quizTitle"
             value={surveyTitle}
@@ -718,11 +831,27 @@ export default function CreateSurvey() {
       </s-section>
 
       {/* ── Questions ── */}
-      <s-section heading={t("questions_heading")}>
+      <s-section id="survey-questions" heading={t("questions_heading")}>
         <s-button slot="secondary-actions" variant="secondary" icon="plus" disabled={bool(isSubmitting || hasReachedQLimit)} onClick={handleAddQuestion}>
           {t("add_question")}
         </s-button>
         <s-stack gap="base">
+          {guide?.kind === "template" && (
+            <NextSteps
+              id="guide-template"
+              icon="check-circle"
+              heading={`Template added: ${guide.name}`}
+              intro="What to do next:"
+              onHide={() => setGuide(null)}
+              steps={[
+                "Check the title above and the questions below. Change any question or answer to fit your store, or delete one you don't need.",
+                `Where to show: choose Thank-you page, Storefront pages or Both (now: ${PLACEMENT_SHORT[placement] ?? placement}).`,
+                "Optional: Who sees this survey (products, collections, countries or order amount) and Reward (a discount code for finishing).",
+                "Click Save survey at the top or bottom of this page.",
+                "Then follow the setup guide on Home to show the survey to customers.",
+              ]}
+            />
+          )}
           <s-stack direction="inline" gap="small-200" alignItems="center">
             <s-badge tone={hasReachedQLimit ? "warning" : "info"}>{`${questions.length} / ${limitLabel}`}</s-badge>
             <s-text color="subdued">

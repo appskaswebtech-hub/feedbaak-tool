@@ -110,10 +110,17 @@ export default function DashboardIndex() {
   const hasReachedLimit = surveys.length >= maxSurveys;
   const goCreate = () => navigate("/app/create-survey?surveyLang=default");
 
-  // Steps 1 and 3 can't always be detected, so the merchant can tick them off (kept in this browser only)
+  const themeEditorUrl = `https://admin.shopify.com/store/${shop.replace(".myshopify.com", "")}/themes/current/editor?context=apps`;
+
+  // Some steps can't always be detected, so the merchant can tick them off (kept in this browser only).
+  // Keys are fixed step ids (1 = thank-you block, 4 = responses, 5 = theme), not positions.
   const [manualDone, setManualDone] = useState({});
+  const [guideHidden, setGuideHidden] = useState(false);
   useEffect(() => {
-    try { setManualDone(JSON.parse(window.localStorage.getItem("ft-setup-steps") || "{}")); } catch (_) { /* ignore */ }
+    try {
+      setManualDone(JSON.parse(window.localStorage.getItem("ft-setup-steps") || "{}"));
+      setGuideHidden(window.localStorage.getItem("ft-setup-hidden") === "1");
+    } catch (_) { /* ignore */ }
   }, []);
   const toggleManual = (n) => {
     setManualDone((prev) => {
@@ -122,20 +129,53 @@ export default function DashboardIndex() {
       return next;
     });
   };
+  const setHidden = (hidden) => {
+    setGuideHidden(hidden);
+    try { window.localStorage.setItem("ft-setup-hidden", hidden ? "1" : "0"); } catch (_) { /* ignore */ }
+  };
+
+  // Theme app extension status from the live theme (App Bridge app.extensions(); read-only, optional)
+  const [theme, setTheme] = useState({ checked: false, popup: false, inline: false });
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const list = await window.shopify?.app?.extensions?.();
+        if (!alive || !Array.isArray(list)) return;
+        const blocks = list.filter((e) => e?.type === "theme_app_extension").flatMap((e) => e.activations || []);
+        const isActive = (handle) => blocks.some((b) => b?.handle === handle && b?.status === "active");
+        setTheme({ checked: true, popup: isActive("survey_popup"), inline: isActive("survey_inline") });
+      } catch (_) { /* older App Bridge or blocked: the merchant can tick the step off */ }
+    })();
+    return () => { alive = false; };
+  }, []);
+
+  // Which steps apply depends on where the merchant's surveys are shown
+  const hasSurvey = surveys.length > 0;
+  const needsThankYou = !hasSurvey || surveys.some((s) => (s.placement || "thankyou") !== "storefront");
+  const needsTheme = surveys.some((s) => s.placement === "storefront" || s.placement === "both");
+  const themeOn = theme.popup || theme.inline;
 
   const steps = [
-    { n: 1, title: t("guide_step1_title"), body: t("guide_step1_body"),
-      done: blockSeen || !!manualDone[1], manual: !blockSeen,
-      action: { content: t("guide_step1_btn"), href: checkoutEditorUrl, icon: "external" } },
     { n: 2, title: t("guide_step2_title"), body: t("guide_step2_body"),
-      done: surveys.length > 0,
+      done: hasSurvey,
       action: { content: t("guide_step2_btn"), onAction: goCreate, disabled: hasReachedLimit, icon: "plus" } },
+    needsThankYou && { n: 1, title: t("guide_step1_title"), body: t("guide_step1_body"),
+      done: blockSeen || !!manualDone[1], manual: !blockSeen,
+      waitNote: hasSurvey ? null : "Create your survey first. Until then the block has nothing to show.",
+      action: { content: t("guide_step1_btn"), href: checkoutEditorUrl, icon: "external" } },
+    needsTheme && { n: 5, title: "Turn on the survey in your theme",
+      body: 'You have a survey for store pages. In the theme editor, open App embeds and turn on "Feedback survey pop-up", or add the "Feedback survey" block to a page for an inline survey. Then click Save.',
+      done: themeOn || !!manualDone[5], manual: !themeOn,
+      status: theme.checked ? `Live theme: pop-up ${theme.popup ? "on" : "off"}, inline block ${theme.inline ? "added" : "not added"}` : null,
+      action: { content: "Open theme editor", href: themeEditorUrl, icon: "external" } },
     { n: 4, title: t("guide_step4_title"), body: t("guide_step4_body"),
       done: hasResponses || !!manualDone[4], manual: !hasResponses,
       action: { content: t("guide_step4_btn"), onAction: () => navigate("/app/manage") } },
-  ];
+  ].filter(Boolean);
   const doneCount = steps.filter((x) => x.done).length;
   const allDone = doneCount === steps.length;
+  const nextStep = steps.find((x) => !x.done); // only this step gets the primary button
 
   const activeCount = surveys.filter((s) => getSurveyStatus(s) === "active").length;
   const planLabel = PLAN_LABELS[planName] ?? planName;
@@ -161,16 +201,34 @@ export default function DashboardIndex() {
         </s-banner>
       )}
 
-      {/* ── Setup guide ── */}
+      {/* ── Setup guide (can be hidden once every step is done; comes back if a new step appears) ── */}
+      {(!guideHidden || !allDone) && (
       <s-section heading="Setup guide">
         <s-stack gap="base">
           <s-paragraph color="subdued">{t("guide_subtitle")}</s-paragraph>
+          {!allDone && (
+            <s-box padding="small-200" borderRadius="base" background="subdued">
+              <s-grid gridTemplateColumns="auto 1fr" gap="small-200" alignItems="start">
+                <s-icon type="info" tone="info" />
+                <s-text>
+                  {nextStep?.n === 2
+                    ? "Do the steps in order. Start by creating your survey: the thank-you page block and the theme blocks only show a survey that exists and is turned on."
+                    : `Do the steps in order. Next: ${nextStep?.title ?? ""}.`}
+                </s-text>
+              </s-grid>
+            </s-box>
+          )}
           <s-stack gap="small-200">
-            <s-text>{allDone ? "All steps completed. Your survey is live." : `${doneCount} of ${steps.length} steps completed`}</s-text>
+            <s-stack direction="inline" gap="small-200" alignItems="center" justifyContent="space-between">
+              <s-text>{allDone ? "All steps completed. Your survey is live." : `${doneCount} of ${steps.length} steps completed`}</s-text>
+              {allDone && <s-button variant="tertiary" icon="hide" onClick={() => setHidden(true)}>Hide guide</s-button>}
+            </s-stack>
             <s-progress value={doneCount} max={steps.length} tone={allDone ? "success" : undefined} accessibilityLabel="Setup progress" />
           </s-stack>
 
-          {steps.map((step, i) => (
+          {steps.map((step, i) => {
+            const isNext = step === nextStep;
+            return (
             <s-box key={step.n} padding="base" borderRadius="base" border="base" background={step.done ? "subdued" : "base"}>
               <s-stack direction="inline" gap="base" alignItems="start">
                 <s-icon type={step.done ? "check-circle-filled" : "circle"} tone={step.done ? "success" : "neutral"} />
@@ -178,15 +236,23 @@ export default function DashboardIndex() {
                   <s-stack direction="inline" gap="small-200" alignItems="center">
                     <s-heading>{`${i + 1}. ${step.title}`}</s-heading>
                     {step.done && <s-badge tone="success">{t("guide_done")}</s-badge>}
+                    {isNext && <s-badge tone="info">Next step</s-badge>}
                   </s-stack>
                   <s-paragraph color="subdued">{step.body}</s-paragraph>
+                  {step.status && <s-text color="subdued">{step.status}</s-text>}
+                  {!step.done && step.waitNote && (
+                    <s-grid gridTemplateColumns="auto 1fr" gap="small-200" alignItems="center">
+                      <s-icon type="alert-circle" tone="warning" size="small" />
+                      <s-text tone="warning">{step.waitNote}</s-text>
+                    </s-grid>
+                  )}
                   <s-stack direction="inline" gap="small-200" alignItems="center">
                     {step.action.href ? (
-                      <s-button href={step.action.href} target="_blank" icon={step.action.icon} variant={step.done ? "secondary" : "primary"}>
+                      <s-button href={step.action.href} target="_blank" icon={step.action.icon} variant={isNext ? "primary" : "secondary"}>
                         {step.action.content}
                       </s-button>
                     ) : (
-                      <s-button icon={step.action.icon} variant={step.done ? "secondary" : "primary"} disabled={bool(step.action.disabled)} onClick={step.action.onAction}>
+                      <s-button icon={step.action.icon} variant={isNext ? "primary" : "secondary"} disabled={bool(step.action.disabled)} onClick={step.action.onAction}>
                         {step.action.content}
                       </s-button>
                     )}
@@ -199,9 +265,11 @@ export default function DashboardIndex() {
                 </s-stack>
               </s-stack>
             </s-box>
-          ))}
+            );
+          })}
         </s-stack>
       </s-section>
+      )}
 
       {/* ── Overview ── */}
       <s-section heading="Overview">
@@ -315,6 +383,8 @@ export default function DashboardIndex() {
             <s-button variant="tertiary" onClick={() => navigate("/app/reports/surveys")}>View reports</s-button>
             <s-button variant="tertiary" onClick={() => navigate("/app/reports/attribution")}>Marketing attribution</s-button>
             <s-button variant="tertiary" icon="external" href={checkoutEditorUrl} target="_blank">Open checkout editor</s-button>
+            <s-button variant="tertiary" icon="external" href={themeEditorUrl} target="_blank">Open theme editor</s-button>
+            {guideHidden && allDone && <s-button variant="tertiary" onClick={() => setHidden(false)}>Show setup guide</s-button>}
           </s-stack>
         </s-box>
       </s-section>

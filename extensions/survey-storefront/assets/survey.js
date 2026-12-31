@@ -103,11 +103,18 @@
     }
   } catch (e) { /* ignore */ }
 
+  // One promise per inline block on the page: resolves true when that block shows a survey.
+  // The pop-up waits for them and stays closed on a page where an inline survey is already
+  // visible, so a visitor never sees the same survey twice on one page.
+  var inlineJobs = [];
+
   function init(root) {
     if (root.getAttribute('data-ft-ready')) return;
     root.setAttribute('data-ft-ready', '1');
 
     var mode = root.getAttribute('data-mode') === 'popup' ? 'popup' : 'inline';
+    var settle = function () { /* replaced for inline blocks */ };
+    if (mode === 'inline') inlineJobs.push(new Promise(function (resolve) { settle = resolve; }));
     var proxy = root.getAttribute('data-proxy') || '/apps/surveyquery';
     var designMode = root.getAttribute('data-design-mode') === 'true';
     var pageType = PAGE_MAP[root.getAttribute('data-page-type')] || 'other';
@@ -125,18 +132,24 @@
       .then(function (data) {
         if (!data || !data.survey) {
           if (designMode && mode === 'inline') root.appendChild(el('p', 'ft-hint', TEXT.editorHint));
+          settle(false);
           return;
         }
-        start(root, data.survey, mode, proxy, pageType, designMode);
+        if (mode === 'inline') { settle(start(root, data.survey, mode, proxy, pageType, designMode) === true); return; }
+        // Pop-up: wait until every inline block on the page has decided, then open only if none shows a survey
+        Promise.all(inlineJobs.slice()).then(function (shown) {
+          if (shown.indexOf(true) !== -1) return;
+          start(root, data.survey, mode, proxy, pageType, designMode);
+        });
       })
-      .catch(function () { /* storefront must never break because of the survey */ });
+      .catch(function () { settle(false); /* storefront must never break because of the survey */ });
   }
 
   function start(root, survey, mode, proxy, pageType, designMode) {
     var design = survey.design || {};
-    if (!canShow(survey, design, mode)) return;
+    if (!canShow(survey, design, mode)) return false;
     var questions = survey.questions || [];
-    if (questions.length === 0) return;
+    if (questions.length === 0) return false;
 
     var state = { idx: 0, answers: [], selected: [], text: '', done: false, rewardCode: '', rewardLogin: false };
     var customerEmail = root.getAttribute('data-customer-email') || '';
@@ -400,7 +413,7 @@
     render();
 
     // ── when to show (pop-up only) ──
-    if (mode !== 'popup') return;
+    if (mode !== 'popup') return true;
     var shown = false;
     function open() {
       if (shown || state.done) return;
@@ -429,6 +442,7 @@
       setTimeout(open, (value > 0 ? value : 5) * 1000);
     }
     if (designMode) open(); // always visible while editing the theme
+    return true;
   }
 
   function boot() {
