@@ -239,8 +239,8 @@ export default function BillingPage() {
                   </s-stack>
 
                   <s-stack gap="small-300">
-                    <s-heading>{plan.price === 0 ? t("billing_free") : `${formatPrice(plan.price)} USD`}</s-heading>
-                    <s-text color="subdued">{plan.price > 0 ? t("billing_per_month") : "No charge"}</s-text>
+                    <s-heading>{`${formatPrice(plan.price)} USD`}</s-heading>
+                    <s-text color="subdued">{plan.price > 0 ? t("billing_per_month") : "No charge, no time limit"}</s-text>
                     {isCurrent && priceDrop && (
                       <s-text color="subdued">
                         {`You pay ${formatPrice(priceDrop.oldPrice)} until ${priceDrop.startsOn || "your next billing date"}${priceDrop.state === "scheduled" ? `, then ${formatPrice(priceDrop.newPrice)}` : ""}`}

@@ -58,10 +58,13 @@ export const loader = async ({ request }) => {
   const usedLanguages = surveys.map((s) => getLang(s));
   const totalQuestions = surveys.reduce((sum, s) => sum + (s.questions?.length || 0), 0);
 
-  let singleCount = 0, multiCount = 0, condCount = 0, textCount = 0;
+  // Star rating and NPS questions have their own type (they used to be counted as single choice)
+  let singleCount = 0, multiCount = 0, condCount = 0, textCount = 0, ratingCount = 0, npsCount = 0;
   surveys.forEach((s) =>
     s.questions?.forEach((q) => {
-      if (q.isConditional) condCount++;
+      if (q.questionType === "rating") ratingCount++;
+      else if (q.questionType === "nps") npsCount++;
+      else if (q.isConditional) condCount++;
       else if (q.isMultiChoice) multiCount++;
       else if (q.isTextBox) textCount++;
       else singleCount++;
@@ -72,7 +75,7 @@ export const loader = async ({ request }) => {
     surveys, shop, planName,
     questionLimit: rawLimit === Infinity ? null : rawLimit,
     maxSurveys: MAX_SURVEYS, usedLanguages, totalQuestions,
-    typeCounts: { singleCount, multiCount, condCount, textCount },
+    typeCounts: { singleCount, multiCount, condCount, textCount, ratingCount, npsCount },
   });
 };
 
@@ -138,7 +141,7 @@ export default function AnalyticsDashboard() {
     } catch (e) { console.error(e); setIsDeleting(false); setDeleteError("Failed to delete survey."); }
   };
 
-  const { singleCount, multiCount, condCount, textCount } = typeCounts;
+  const { singleCount, multiCount, condCount, textCount, ratingCount = 0, npsCount = 0 } = typeCounts;
   const pct = (n) => totalQuestions > 0 ? Math.round((n / totalQuestions) * 100) : 0;
 
   return (
@@ -235,12 +238,14 @@ export default function AnalyticsDashboard() {
       {totalQuestions > 0 && (
         <s-section heading={t("question_types_breakdown")}>
           <s-query-container>
-            <s-grid gridTemplateColumns="@container (inline-size > 640px) 1fr 1fr 1fr 1fr, 1fr 1fr" gap="base">
+            <s-grid gridTemplateColumns="@container (inline-size > 640px) 1fr 1fr 1fr, 1fr 1fr" gap="base">
               {[
                 { label: t("single_choice"), count: singleCount },
                 { label: t("multi_choice"), count: multiCount },
                 { label: t("conditional"), count: condCount },
                 { label: t("text_box"), count: textCount },
+                { label: "Star rating", count: ratingCount },
+                { label: "NPS score", count: npsCount },
               ].map(({ label, count }) => (
                 <s-box key={label} padding="base" borderRadius="base" border="base">
                   <s-stack gap="small-200">

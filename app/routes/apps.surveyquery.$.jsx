@@ -34,6 +34,11 @@ export const loader = async ({ request, params }) => {
       page: page(url.searchParams.get("page")),
       productIds: productId ? [productId] : [],
       collectionIds: collectionId ? [collectionId] : null,
+      // Handles of the page / blog / article being viewed (sent by the theme blocks); matched
+      // against the pages a merchant chose for a survey. Cleaned again in utils/pageTargets.
+      pageHandle: (url.searchParams.get("pageHandle") || "").slice(0, 255),
+      blogHandle: (url.searchParams.get("blogHandle") || "").slice(0, 255),
+      articleHandle: (url.searchParams.get("articleHandle") || "").slice(0, 255),
       country: url.searchParams.get("country") || "",
       total: parseFloat(url.searchParams.get("total") || "0") || 0,
     },

@@ -35,19 +35,17 @@ function SettingsRow({ icon, heading, description, status, onOpen, last }) {
   return (
     <>
     <s-clickable onClick={onOpen} accessibilityLabel={`Open ${heading}`} padding="base">
-      <s-stack direction="inline" gap="base" alignItems="center" justifyContent="space-between">
-        <s-stack direction="inline" gap="base" alignItems="center">
-          <s-box padding="small-200" borderRadius="base" background="subdued"><s-icon type={icon} /></s-box>
-          <s-stack gap="small-300">
-            <s-text type="strong">{heading}</s-text>
-            <s-text color="subdued">{description}</s-text>
-          </s-stack>
+      <s-grid gridTemplateColumns="auto 1fr auto" gap="base" alignItems="center">
+        <s-box padding="small-200" borderRadius="base" background="subdued"><s-icon type={icon} /></s-box>
+        <s-stack gap="small-300">
+          <s-text type="strong">{heading}</s-text>
+          <s-text color="subdued">{description}</s-text>
         </s-stack>
         <s-stack direction="inline" gap="small-200" alignItems="center">
           {status}
           <s-icon type="chevron-right" color="subdued" />
         </s-stack>
-      </s-stack>
+      </s-grid>
     </s-clickable>
     {!last && <s-divider />}
     </>

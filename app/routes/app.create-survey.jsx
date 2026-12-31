@@ -4,7 +4,7 @@ import { json, redirect } from "@remix-run/node";
 import { useLoaderData, useActionData, useNavigate, useNavigation, useSubmit, useSearchParams } from "@remix-run/react";
 import { PrismaClient } from "@prisma/client";
 import { useState, useEffect, useRef } from "react";
-import { bool, Modal, TextField, TextArea, NumberField, Select, Checkbox, Switch, DateField, ColorField } from "../components/polaris";
+import { bool, Modal, TextField, TextArea, NumberField, Select, Checkbox, Switch, DateField, ColorField, Aside, AsideCard } from "../components/polaris";
 import { authenticate } from "../shopify.server";
 import { getShopPlanFromDB } from "../utils/planUtils";
 import { MAX_SURVEYS, PLAN_LABELS, planFor, planAllows, questionLimitFor } from "../config/plans";
@@ -15,6 +15,8 @@ import { TARGET_TYPES } from "../utils/surveyStatus";
 import { parseReward, sanitizeReward, rewardAllowedOnPlan } from "../utils/reward";
 import { sanitizeCheckoutStyle } from "../utils/checkoutStyle";
 import CheckoutStyleEditor from "../components/CheckoutStyleEditor";
+import PageTargetsField from "../components/PageTargetsField";
+import { parsePageTargets, sanitizePageTargets, serializePageTargets, SPECIFIC_TYPES } from "../utils/pageTargets";
 
 const prisma = new PrismaClient();
 
@@ -40,16 +42,6 @@ const PLACEMENT_OPTIONS = [
   { label: "Thank-you page (after checkout)", value: "thankyou" },
   { label: "Storefront pages (home, product, collection, cart...)", value: "storefront" },
   { label: "Both", value: "both" },
-];
-
-const PAGE_OPTIONS = [
-  { value: "all", label: "All pages" },
-  { value: "home", label: "Home page" },
-  { value: "product", label: "Product pages" },
-  { value: "collection", label: "Collection pages" },
-  { value: "cart", label: "Cart page" },
-  { value: "page", label: "Other pages" },
-  { value: "blog", label: "Blog and articles" },
 ];
 
 const STOREFRONT_TARGET_TYPES = [
@@ -200,10 +192,8 @@ export const action = async ({ request }) => {
   const targetType  = ["all", "product", "collection", "country", "min_total"].includes(rawTarget) ? rawTarget : "all";
   const targetValue = targetType === "all" ? null : (formData.get("targetValue") || null);
   const placement   = ["thankyou", "storefront", "both"].includes(formData.get("placement")) ? formData.get("placement") : "thankyou";
-  const pagesRaw    = parseJsonSafe(formData.get("pageTargets"), ["all"]);
-  const validPages  = ["all", "home", "product", "collection", "cart", "page", "blog"];
-  const pageList    = (Array.isArray(pagesRaw) ? pagesRaw : []).filter((p) => validPages.includes(p));
-  const pageTargets = JSON.stringify(pageList.length > 0 ? pageList : ["all"]);
+  // Page types plus, optionally, the exact products / collections / pages / blogs (utils/pageTargets)
+  const pageTargets = sanitizePageTargets(formData.get("pageTargets"));
   const design      = JSON.stringify(sanitizeDesign(parseJsonSafe(formData.get("design"), {})));
   const rewardData  = sanitizeReward(parseJsonSafe(formData.get("reward"), {}));
   if (rewardData.enabled && rewardData.type === "fixed") rewardData.currency = (await shopCurrency(admin)) ?? rewardData.currency;
@@ -407,7 +397,12 @@ export default function CreateSurvey() {
   const [startsAt, setStartsAt]           = useState(toDateInput(editSurvey?.startsAt));
   const [endsAt, setEndsAt]               = useState(toDateInput(editSurvey?.endsAt));
   const [placement, setPlacement]         = useState(editSurvey?.placement || "thankyou");
-  const [pageTargets, setPageTargets]     = useState(parseJsonSafe(editSurvey?.pageTargets, ["all"]));
+  // Pages (storefront): page types, plus per type "all" or the exact items chosen (utils/pageTargets)
+  const [initialPages]                    = useState(() => parsePageTargets(editSurvey?.pageTargets));
+  const [pageTargets, setPageTargets]     = useState(initialPages.types);
+  const [pageItems, setPageItems]         = useState(initialPages.specific);
+  const [pageScope, setPageScope]         = useState(() =>
+    Object.fromEntries(SPECIFIC_TYPES.map((t) => [t, initialPages.specific[t].length > 0 ? "specific" : "all"])));
   const [design, setDesign]               = useState(sanitizeDesign(parseJsonSafe(editSurvey?.design, DEFAULT_DESIGN)));
   const updateDesign = (patch) => setDesign((prev) => ({ ...prev, ...patch }));
   const showsOnStorefront = placement === "storefront" || placement === "both";
@@ -441,6 +436,13 @@ export default function CreateSurvey() {
     const without = prev.filter((p) => p !== "all" && p !== value);
     const next = prev.includes(value) ? without : [...without, value];
     return next.length > 0 ? next : ["all"];
+  });
+  const setScopeFor = (type, value) => { setPageScope((prev) => ({ ...prev, [type]: value })); clearValidation(); };
+  const setItemsFor = (type, list) => { setPageItems((prev) => ({ ...prev, [type]: list })); clearValidation(); };
+  // Types set to "only the ones I choose": their items are saved, the others mean every page of the type
+  const pageTargetsJson = () => serializePageTargets({
+    types: pageTargets,
+    specific: Object.fromEntries(SPECIFIC_TYPES.map((t) => [t, pageScope[t] === "specific" ? pageItems[t] : []])),
   });
   const [targetType, setTargetType]       = useState(editSurvey?.targetType || "all");
   const [targetItems, setTargetItems]     = useState(Array.isArray(initialTargetValue) && ["product", "collection"].includes(editSurvey?.targetType) ? initialTargetValue : []);
@@ -651,6 +653,11 @@ export default function CreateSurvey() {
       const bad = q.options.findIndex((o) => !o.text || !o.text.trim());
       if (bad !== -1) return err(t("option_must_have_text", { q: i + 1, o: bad + 1 }));
     }
+    if (showsOnStorefront && !pageTargets.includes("all")) {
+      const PAGE_NOUNS = { product: ["product", "All product pages"], collection: ["collection", "All collection pages"], page: ["page", "All other pages"], blog: ["blog or post", "All blogs and posts"] };
+      const empty = SPECIFIC_TYPES.find((t) => pageTargets.includes(t) && pageScope[t] === "specific" && pageItems[t].length === 0);
+      if (empty) return err(`Pages: add at least one ${PAGE_NOUNS[empty][0]}, or choose "${PAGE_NOUNS[empty][1]}".`);
+    }
     if ((targetType === "product" || targetType === "collection") && targetItems.length === 0)
       return err(`Pick at least one ${targetType} for this survey, or choose "Every order".`);
     if (targetType === "country" && countriesText.split(",").map((c) => c.trim()).filter(Boolean).length === 0)
@@ -689,7 +696,7 @@ export default function CreateSurvey() {
     fd.append("targetType", targetType);
     fd.append("targetValue", targetValueJson);
     fd.append("placement", placement);
-    fd.append("pageTargets", JSON.stringify(pageTargets));
+    fd.append("pageTargets", pageTargetsJson());
     fd.append("design", JSON.stringify(design));
     fd.append("reward", JSON.stringify(reward));
     submit(fd, { method: "post" });
@@ -741,7 +748,7 @@ export default function CreateSurvey() {
                   const inUse = appliedTemplate === tpl.key;
                   return (
                     <s-box key={tpl.key} padding="base" borderRadius="base" border="base" background={inUse ? "subdued" : "base"}>
-                      <s-stack direction="inline" gap="base" alignItems="start">
+                      <s-grid gridTemplateColumns="auto 1fr" gap="base" alignItems="start">
                         <s-icon type={TEMPLATE_ICONS[i % TEMPLATE_ICONS.length]} tone="info" />
                         <s-stack gap="small-200">
                           <s-stack direction="inline" gap="small-200" alignItems="center">
@@ -755,7 +762,7 @@ export default function CreateSurvey() {
                             </s-button>
                           </s-box>
                         </s-stack>
-                      </s-stack>
+                      </s-grid>
                     </s-box>
                   );
                 })}
@@ -767,7 +774,7 @@ export default function CreateSurvey() {
 
             <s-text type="strong">Option 2: Create a custom survey</s-text>
             <s-box padding="base" borderRadius="base" border="base">
-              <s-stack direction="inline" gap="base" alignItems="start">
+              <s-grid gridTemplateColumns="auto 1fr" gap="base" alignItems="start">
                 <s-icon type="edit" tone="info" />
                 <s-stack gap="small-200">
                   <s-text type="strong">Write your own questions</s-text>
@@ -778,7 +785,7 @@ export default function CreateSurvey() {
                     <s-button variant="secondary" icon="plus" disabled={bool(isSubmitting)} onClick={startCustom}>Create a custom survey</s-button>
                   </s-box>
                 </s-stack>
-              </s-stack>
+              </s-grid>
             </s-box>
           </s-stack>
         </s-section>
@@ -1009,21 +1016,16 @@ export default function CreateSurvey() {
           <Select label="Show this survey on" options={PLACEMENT_OPTIONS} value={placement} onChange={setPlacement} disabled={isSubmitting} />
 
           {showsOnStorefront && (
-            <s-stack gap="small-200">
-              <s-text type="strong">Pages</s-text>
-              <s-query-container>
-                <s-grid gridTemplateColumns="@container (inline-size > 560px) 1fr 1fr 1fr, 1fr 1fr" gap="small-200">
-                  {PAGE_OPTIONS.map((p) => (
-                    <Checkbox
-                      key={p.value}
-                      label={p.label}
-                      checked={pageTargets.includes(p.value)}
-                      onChange={(on) => { if (on !== pageTargets.includes(p.value)) togglePage(p.value); }}
-                      disabled={isSubmitting}
-                    />
-                  ))}
-                </s-grid>
-              </s-query-container>
+            <s-stack gap="base">
+              <PageTargetsField
+                types={pageTargets}
+                onToggle={(value) => { togglePage(value); clearValidation(); }}
+                scope={pageScope}
+                onScopeChange={setScopeFor}
+                items={pageItems}
+                onItemsChange={setItemsFor}
+                disabled={isSubmitting}
+              />
               <s-banner tone="info">
                 To make it appear, add the app to your theme: Online Store &gt; Themes &gt; Customize. Turn on the "Feedback survey pop-up" in App embeds, or add the "Feedback survey" block to a page for an inline survey.
               </s-banner>
@@ -1225,18 +1227,16 @@ export default function CreateSurvey() {
       </s-stack>
 
       {/* ── Aside: status + plan ── */}
-      <s-section slot="aside" heading="Status" padding="none">
-        <s-box padding="base" background="base" border="base" borderRadius="base">
+      <Aside>
+        <AsideCard heading="Status">
           <s-stack gap="base">
             <Switch label="Survey is on" details="Customers can see it" checked={isActive} onChange={setIsActive} disabled={isSubmitting} />
             <DateField label="Start date (optional)" value={startsAt} onChange={setStartsAt} details="Leave empty to start right away." disabled={isSubmitting} />
             <DateField label="End date (optional)" value={endsAt} onChange={setEndsAt} details="Leave empty to run until you turn it off." disabled={isSubmitting} />
           </s-stack>
-        </s-box>
-      </s-section>
+        </AsideCard>
 
-      <s-section slot="aside" heading="Plan" padding="none">
-        <s-box padding="base" background="base" border="base" borderRadius="base">
+        <AsideCard heading="Plan">
           <s-stack gap="small-200">
             <s-stack direction="inline" gap="small-200" alignItems="center">
               <s-text type="strong">{`${PLAN_LABELS[planName]} ${t("plan_label")}`}</s-text>
@@ -1245,8 +1245,8 @@ export default function CreateSurvey() {
             <s-text color="subdued">{shop}</s-text>
             <s-button variant="secondary" onClick={() => navigate("/app/settings/plan")}>{t("manage_plan")}</s-button>
           </s-stack>
-        </s-box>
-      </s-section>
+        </AsideCard>
+      </Aside>
 
       {/* ── AI modal ── */}
       <Modal

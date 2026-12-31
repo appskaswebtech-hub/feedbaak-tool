@@ -10,7 +10,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { authenticate } from "../shopify.server";
 import { buildSurveyReport, buildTrend } from "../utils/reports.server";
 import { PERIODS, periodStart } from "../utils/attribution";
-import { Modal, DateField, Select, MetricCard, bool } from "../components/polaris";
+import { Modal, DateField, Select, MetricCard, bool, Aside, AsideCard } from "../components/polaris";
 
 const prisma = new PrismaClient();
 
@@ -267,15 +267,15 @@ function ReportView() {
         report.questions.map((q, i) => <QuestionCard key={q.id} index={i + 1} question={q} />)
       )}
 
-      <s-section slot="aside" heading="How to read this" padding="none">
-        <s-box padding="base" background="base" border="base" borderRadius="base">
+      <Aside>
+        <AsideCard heading="How to read this">
           <s-stack gap="small-200">
             <s-text color="subdued">Shares are out of the customers who answered that question.</s-text>
             <s-text color="subdued">On multiple-choice questions customers can pick several answers, so shares can add up to more than 100%.</s-text>
             <s-text color="subdued">NPS = % promoters (9–10) minus % detractors (0–6). It runs from −100 to +100.</s-text>
           </s-stack>
-        </s-box>
-      </s-section>
+        </AsideCard>
+      </Aside>
 
       <Modal
         id="date-range-modal"

@@ -7,7 +7,7 @@ import { PrismaClient } from "@prisma/client";
 import { authenticate } from "../shopify.server";
 import { getShopPlanFromDB } from "../utils/planUtils";
 import { planAllows, PLAN_LABELS } from "../config/plans";
-import { Select, MetricCard, bool } from "../components/polaris";
+import { Select, MetricCard, bool, Aside, AsideCard } from "../components/polaris";
 import {
   listChoiceQuestions, pickQuestion, collectResponses, summarize, PERIODS, periodStart,
 } from "../utils/attribution";
@@ -368,8 +368,8 @@ function AttributionReport() {
         </s-section>
       )}
 
-      <s-section slot="aside" heading="How to read this" padding="none">
-        <s-box padding="base" background="base" border="base" borderRadius="base">
+      <Aside>
+        <AsideCard heading="How to read this">
           <s-stack gap="small-200">
             <s-text color="subdued">Each order is counted once, using its latest answer.</s-text>
             {question.isMultiChoice && (
@@ -382,16 +382,14 @@ function AttributionReport() {
               <s-text color="subdued">{`${revenue.ordersWithId - revenue.matchedOrders} answered orders have no amount (older than 60 days or not found).`}</s-text>
             )}
           </s-stack>
-        </s-box>
-      </s-section>
+        </AsideCard>
 
-      <s-section slot="aside" heading="Asked in" padding="none">
-        <s-box padding="base" background="base" border="base" borderRadius="base">
+        <AsideCard heading="Asked in">
           <s-unordered-list>
             {question.surveys.map((t) => <s-list-item key={t}>{t}</s-list-item>)}
           </s-unordered-list>
-        </s-box>
-      </s-section>
+        </AsideCard>
+      </Aside>
     </s-page>
   );
 }

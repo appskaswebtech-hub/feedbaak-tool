@@ -225,6 +225,26 @@ export function MetricCard({ label, value, help, icon, tone }) {
   );
 }
 
+/**
+ * The page's right column. Polaris draws an <s-section slot="aside"> flat (square, no padding),
+ * so a rounded box inside one showed its square corners behind it. Wrap the aside cards in
+ * <Aside> and use <AsideCard> for each: a heading and a rounded card, like the main column.
+ */
+export function Aside({ children }) {
+  return <s-stack slot="aside" gap="large">{children}</s-stack>;
+}
+
+export function AsideCard({ heading, children }) {
+  return (
+    <s-stack gap="small-300">
+      {heading && <s-heading>{heading}</s-heading>}
+      <s-box padding="base" background="base" border="base" borderRadius="large-100">
+        {children}
+      </s-box>
+    </s-stack>
+  );
+}
+
 /** Previous / next pager under lists. */
 export function Pager({ page, totalPages, onPrevious, onNext, label }) {
   if (!totalPages || totalPages <= 1) return null;

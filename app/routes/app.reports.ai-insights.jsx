@@ -11,7 +11,7 @@ import { aiInsightsPerDay, PLAN_LABELS } from "../config/plans";
 import { PERIODS, periodStart } from "../utils/attribution";
 import { aiReady, aiErrorMessage, AiError } from "../utils/ai.server";
 import { questionIndex, buildDataset, analyzeDataset, MAX_ROWS, MAX_TEXTS } from "../utils/insights.server";
-import { Select, MetricCard, bool } from "../components/polaris";
+import { Select, MetricCard, bool, Aside, AsideCard } from "../components/polaris";
 
 const prisma = new PrismaClient();
 
@@ -313,26 +313,24 @@ function InsightsReport() {
         <InsightBody result={result} />
       )}
 
-      <s-section slot="aside" heading="Report" padding="none">
-        <s-box padding="base" background="base" border="base" borderRadius="base">
+      <Aside>
+        <AsideCard heading="Report">
           <s-stack gap="small-200">
             {insight && <s-text color="subdued">{`Created ${formatDateTime(insight.createdAt)}`}</s-text>}
             <s-text color="subdued">{`${usage.used} of ${usage.limit} AI reports used in the last 24 hours (${planLabel} plan).`}</s-text>
             {left === 0 && <s-text color="subdued">You can create more reports once the 24 hours have passed.</s-text>}
           </s-stack>
-        </s-box>
-      </s-section>
+        </AsideCard>
 
-      <s-section slot="aside" heading="How it works" padding="none">
-        <s-box padding="base" background="base" border="base" borderRadius="base">
+        <AsideCard heading="How it works">
           <s-stack gap="small-200">
             <s-text color="subdued">Counts, ratings and NPS are calculated exactly from your saved answers.</s-text>
             <s-text color="subdued">{`AI groups the newest ${maxTexts} written answers into themes. Quotes are real customer answers.`}</s-text>
             <s-text color="subdued">Only answer texts are sent to the AI, never customer names, emails or order numbers.</s-text>
             <s-text color="subdued">AI can make mistakes, so check important points in your responses.</s-text>
           </s-stack>
-        </s-box>
-      </s-section>
+        </AsideCard>
+      </Aside>
     </s-page>
   );
 }

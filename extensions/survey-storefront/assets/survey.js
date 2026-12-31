@@ -123,6 +123,10 @@
       page: pageType,
       productId: root.getAttribute('data-product-id') || '',
       collectionId: root.getAttribute('data-collection-id') || '',
+      // Which page, blog or article this is, for surveys set to show on chosen pages only
+      pageHandle: root.getAttribute('data-page-handle') || '',
+      blogHandle: root.getAttribute('data-blog-handle') || '',
+      articleHandle: root.getAttribute('data-article-handle') || '',
       country: root.getAttribute('data-country') || '',
       total: root.getAttribute('data-cart-total') || '0',
     });

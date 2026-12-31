@@ -8,7 +8,7 @@ import { authenticate } from "../shopify.server";
 import { getShopPlanFromDB } from "../utils/planUtils";
 import { getT, LANG_KEY_TO_ISO } from "../utils/translations";
 import { getSurveyStatus, STATUS_BADGE } from "../utils/surveyStatus";
-import { bool, MetricCard } from "../components/polaris";
+import { bool, MetricCard, Aside, AsideCard } from "../components/polaris";
 import { listChoiceQuestions, collectResponses, summarize, periodStart } from "../utils/attribution";
 
 import { MAX_SURVEYS, PLAN_LABELS, PLANS, formatPrice, planAllows, questionLimitFor } from "../config/plans";
@@ -230,7 +230,7 @@ export default function DashboardIndex() {
             const isNext = step === nextStep;
             return (
             <s-box key={step.n} padding="base" borderRadius="base" border="base" background={step.done ? "subdued" : "base"}>
-              <s-stack direction="inline" gap="base" alignItems="start">
+              <s-grid gridTemplateColumns="auto 1fr" gap="base" alignItems="start">
                 <s-icon type={step.done ? "check-circle-filled" : "circle"} tone={step.done ? "success" : "neutral"} />
                 <s-stack gap="small-200">
                   <s-stack direction="inline" gap="small-200" alignItems="center">
@@ -263,7 +263,7 @@ export default function DashboardIndex() {
                     )}
                   </s-stack>
                 </s-stack>
-              </s-stack>
+              </s-grid>
             </s-box>
             );
           })}
@@ -327,8 +327,8 @@ export default function DashboardIndex() {
       </s-section>
 
       {/* ── Aside: plan + help ── */}
-      <s-section slot="aside" heading="Your plan" padding="none">
-        <s-box padding="base" background="base" border="base" borderRadius="base">
+      <Aside>
+        <AsideCard heading="Your plan">
           <s-stack gap="small-200">
             <s-stack direction="inline" gap="small-200" alignItems="center">
               <s-text type="strong">{`${planLabel} ${t("plan_label")}`}</s-text>
@@ -338,11 +338,9 @@ export default function DashboardIndex() {
             <s-text color="subdued">{shop}</s-text>
             <s-button variant="secondary" onClick={() => navigate("/app/settings/plan")}>{t("manage_plan")}</s-button>
           </s-stack>
-        </s-box>
-      </s-section>
+        </AsideCard>
 
-      <s-section slot="aside" heading="Marketing attribution" padding="none">
-        <s-box padding="base" background="base" border="base" borderRadius="base">
+        <AsideCard heading="Marketing attribution">
           <s-stack gap="small-200">
             {!attributionAllowed ? (
               <>
@@ -372,22 +370,20 @@ export default function DashboardIndex() {
                 : <s-button variant="secondary" onClick={() => navigate("/app/settings/plan")}>See plans</s-button>}
             </s-stack>
           </s-stack>
-        </s-box>
-      </s-section>
+        </AsideCard>
 
-      <s-section slot="aside" heading="Quick links" padding="none">
-        <s-box padding="base" background="base" border="base" borderRadius="base">
+        <AsideCard heading="Quick links">
           <s-stack gap="small-200">
-            <s-button variant="tertiary" onClick={() => navigate("/app/analytics")}>Manage surveys</s-button>
-            <s-button variant="tertiary" onClick={() => navigate("/app/manage")}>Read responses</s-button>
-            <s-button variant="tertiary" onClick={() => navigate("/app/reports/surveys")}>View reports</s-button>
-            <s-button variant="tertiary" onClick={() => navigate("/app/reports/attribution")}>Marketing attribution</s-button>
+            <s-button variant="tertiary" icon="clipboard-checklist" onClick={() => navigate("/app/analytics")}>Manage surveys</s-button>
+            <s-button variant="tertiary" icon="chat" onClick={() => navigate("/app/manage")}>Read responses</s-button>
+            <s-button variant="tertiary" icon="chart-vertical" onClick={() => navigate("/app/reports/surveys")}>View reports</s-button>
+            <s-button variant="tertiary" icon="chart-donut" onClick={() => navigate("/app/reports/attribution")}>Marketing attribution</s-button>
             <s-button variant="tertiary" icon="external" href={checkoutEditorUrl} target="_blank">Open checkout editor</s-button>
             <s-button variant="tertiary" icon="external" href={themeEditorUrl} target="_blank">Open theme editor</s-button>
-            {guideHidden && allDone && <s-button variant="tertiary" onClick={() => setHidden(false)}>Show setup guide</s-button>}
+            {guideHidden && allDone && <s-button variant="tertiary" icon="view" onClick={() => setHidden(false)}>Show setup guide</s-button>}
           </s-stack>
-        </s-box>
-      </s-section>
+        </AsideCard>
+      </Aside>
     </s-page>
   );
 }

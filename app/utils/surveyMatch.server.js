@@ -3,6 +3,7 @@ import { unauthenticated } from "../shopify.server";
 import { getSurveyStatus } from "./surveyStatus";
 import { parseReward, rewardIsLive } from "./reward";
 import { canShuffle, shuffleAnswers } from "./shuffle";
+import { pageMatch } from "./pageTargets";
 
 const prisma = new PrismaClient();
 
@@ -63,7 +64,8 @@ export function publicSurvey(survey) {
  * Picks the survey that fits this shop + context.
  *  placements: which surveys are eligible, e.g. ["thankyou","both"] or ["storefront","both"]
  *  ctx: { productIds: string[], collectionIds: string[], country: string, total: number, page?: string }
- *  Pass `page` for storefront requests so each survey's "pages" setting is checked.
+ *  Pass `page` for storefront requests so each survey's "pages" setting is checked; with
+ *  pageHandle / blogHandle / articleHandle the exact page, blog or article is checked too.
  */
 export async function findMatchingSurvey({ shop, placements, ctx }) {
   const surveys = await prisma.survey.findMany({
@@ -82,13 +84,24 @@ export async function findMatchingSurvey({ shop, placements, ctx }) {
   const country = String(ctx.country ?? "").toUpperCase();
   const total = Number(ctx.total) || 0;
 
+  // The page the visitor is on (storefront only)
+  const pageCtx = ctx.page ? {
+    page: ctx.page,
+    productId: productIds[0] ?? "",
+    collectionId: (ctx.collectionIds ?? []).map(numericId).find(Boolean) ?? "",
+    pageHandle: ctx.pageHandle ?? "",
+    blogHandle: ctx.blogHandle ?? "",
+    articleHandle: ctx.articleHandle ?? "",
+  } : null;
+
   const matches = [];
+  const chosenForPage = new Set(); // surveys made for this exact product / collection / page / blog
   for (const survey of live) {
-    // Storefront only: is this page one of the survey's pages?
-    if (ctx.page) {
-      const pages = parseJson(survey.pageTargets);
-      const allowed = Array.isArray(pages) && pages.length > 0 ? pages : ["all"];
-      if (!allowed.includes("all") && !allowed.includes(ctx.page)) continue;
+    // Storefront only: is this page one of the survey's pages (type and, if chosen, the exact item)?
+    if (pageCtx) {
+      const fit = pageMatch(survey.pageTargets, pageCtx);
+      if (!fit) continue;
+      if (fit === "specific") chosenForPage.add(survey.id);
     }
 
     const value = parseJson(survey.targetValue);
@@ -116,7 +129,9 @@ export async function findMatchingSurvey({ shop, placements, ctx }) {
     if (ok) matches.push(survey);
   }
 
-  // Specific rules win over "every order"; newest first within each group
-  matches.sort((a, b) => (b.targetType !== "all") - (a.targetType !== "all"));
+  // Specific rules win over "every order", and a survey made for this exact page wins over one for
+  // every page; newest first within each group (the sort is stable and the list is newest first).
+  const rank = (s) => (s.targetType !== "all" ? 1 : 0) + (chosenForPage.has(s.id) ? 1 : 0);
+  matches.sort((a, b) => rank(b) - rank(a));
   return matches[0] ?? null;
 }
